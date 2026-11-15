@@ -1,8 +1,13 @@
 # Codebase Index
 
-Code map last reviewed: 2026-07-26; resumption routes reviewed: 2026-11-07.
+Code map last reviewed: 2026-07-26; gameplay/resumption routes reviewed: 2026-11-15.
 
 Purpose: compact map for the standalone ripple-field visual lab.
+
+Time Trial gameplay was added on 2026-11-14. Its shared rules live in
+`src/timeTrial.ts`; `src/timeTrialPresentation.ts` owns the common HUD,
+setup-key policy, and WebGL gate. Both app loops integrate the rules, while
+WebGPU consumes the same neutral gate marker through its existing marker pass.
 
 ## Resume And Project Notes
 
@@ -41,6 +46,10 @@ Purpose: compact map for the standalone ripple-field visual lab.
 - Standard validation: `npm.cmd run validate`
 - Browser WebGL lifecycle smoke: `npm.cmd run verify:render:webgl`
 - Deterministic WebGL/WebGPU controller contract: `npm.cmd run verify:gamepad`
+- Time Trial rules, gate crossing, timing, and persistence:
+  `npm.cmd run verify:time-trial`
+- Time Trial browser lifecycle and real-controller-fixture course driving:
+  `npm.cmd run verify:time-trial:browser`
 - Browser WebGPU capability smoke: `npm.cmd run verify:webgpu:capabilities`
 - Browser forced-WebGPU lifecycle smoke: `npm.cmd run verify:render:webgpu`
 - Browser WebGPU Core profile, stationary player-presence, and live Classic
@@ -82,6 +91,13 @@ Purpose: compact map for the standalone ripple-field visual lab.
   `npm.cmd run benchmark:renderers:package`
 
 ## Fast Lookup
+
+- Three-lap race state, forward checkpoint crossings, interpolated lap timing,
+  and browser-local personal bests: `src/timeTrial.ts`.
+- Race HUD/results, retry buttons, setup-scoped record identity, and next-gate
+  presentation: `src/timeTrialPresentation.ts`.
+- Rule tests: `scripts/verify-time-trial.mjs`; full gameplay driver:
+  `scripts/verify-time-trial-browser.mjs`.
 
 - HTML shell, startup mode menu, Training HUD, pause menu, changelog dialog,
   performance overlay, and tuning controls: `index.html`

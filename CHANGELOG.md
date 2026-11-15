@@ -4,6 +4,11 @@
 
 ### Added
 
+- Added a three-lap Time Trial to Track mode, with a countdown, ordered
+  forward-crossing checkpoints, lap/total timing, results, quick retry, and
+  browser-local personal bests scoped to the course and handling setup.
+  WebGL and WebGPU share the race rules and HUD; Arena and Training remain
+  available from the main menu.
 - Added a pause-menu **Renderer** selector that performs a controlled
   WebGL/WebGPU reload while preserving the active mode, renderer-neutral
   settings, diagnostics visibility, and paused state through a versioned

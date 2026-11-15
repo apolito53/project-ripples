@@ -27,7 +27,7 @@ chmod +x ./start.sh
 ```
 
 Open `http://127.0.0.1:5183`. The app starts on a main menu where you choose
-`Training Run`, `Track`, or `Arena`. For development smoke tests,
+`Training Run`, `Time Trial`, or `Arena`. For development smoke tests,
 `?mode=training`, `?mode=track`, and `?mode=arena` skip the menu and enter that
 mode directly.
 
@@ -52,6 +52,8 @@ mode directly.
 - `Shift` boosts from base pace with momentum.
 - `F2` shows or hides the live performance overlay and top-left debug readout.
 - `Esc` opens/closes the pause menu after a mode has started.
+- `R` restarts the Time Trial from its countdown; the HUD and finish screen
+  also provide retry buttons.
 - The main and pause menu version pills open the player-friendly changelog.
   Maintain its release notes in [`src/playerChangelog.ts`](src/playerChangelog.ts)
   alongside production releases; `CHANGELOG.md` remains the technical history.
@@ -89,7 +91,8 @@ The same controller contract is active in WebGL and forced WebGPU.
 
 ## Startup Modes
 
-The lab has three startup modes: `Training Run`, `Track`, and `Arena`.
+The lab has three startup modes: `Training Run`, `Time Trial`, and `Arena`.
+The Time Trial keeps the existing `?mode=track` shortcut.
 
 `Training Run` is a short guided course warmup that teaches camera orbit,
 steering, movement, boosting, active controller braking, momentum/coasting,
@@ -101,10 +104,22 @@ Training uses the same course walls, track-only hex culling, and hidden circular
 Arena shell as Track mode, but disables random Echo spawning so the lesson is
 deterministic.
 
-`Track` is the first racing prototype. The avatar drives on a wide ribbon inside
-the arena, bright glowing translucent energy walls clamp the avatar back onto
-the course, wall-contact preserves tangent speed while shaving outward momentum,
-and Echoes spawn on the course.
+`Time Trial` is a three-lap race on the existing Track course. After the
+three-second countdown, pass the seven checkpoint gates in order and cross the
+finish line to complete each lap. Gates count forward crossings within the
+track width; going backward or skipping checkpoints does not advance the race.
+The HUD shows the next gate, lap time, total time, and personal best. The finish
+screen shows all three lap splits and lets you race again immediately.
+
+Personal bests are stored in this browser for the current course size and
+base-speed, boost-speed, and grip settings. Changing those settings restarts
+the trial under its own record; visual tuning does not reset it. Pausing freezes
+the countdown and race clock. If browser storage is unavailable, the race still
+works and retains its best time for the current visit.
+
+The avatar drives on a wide ribbon inside the arena, bright glowing energy
+walls contain the pod, wall contact preserves tangent speed while shaving
+outward momentum, and Echoes spawn on the course.
 
 Track mode also clips generated hexes to the course ribbon plus a safety skirt,
 so off-track cells are skipped instead of animated every frame. It hides the
@@ -433,6 +448,14 @@ superseded. `auto` nevertheless remains WebGL at the Stage-0 zero-percent
 rollout.
 
 ## Development
+
+For race-rule changes, run `npm.cmd run verify:time-trial` and typecheck.
+For race HUD, controls, lifecycle, or backend integration changes, also run
+`npm.cmd run verify:time-trial:browser` (or append `-- webgl` / `-- webgpu`
+to select one backend). The browser check drives the course through the real
+movement controller and writes local evidence under ignored
+`parity-results/time-trial-smoke/`. Renderer audits, hardware benchmarks, and
+long soaks remain separately selected checks for changes that need them.
 
 ```powershell
 npm.cmd install

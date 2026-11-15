@@ -82,6 +82,13 @@ import { SKYBOX_OPTIONS, SkyboxManager, isSkyboxId } from "./skybox";
 import "./styles.css";
 import { sampleFieldHeight } from "./terrain";
 import { TrainingRun, type TrainingHudState } from "./trainingRun";
+import { TimeTrial } from "./timeTrial";
+import {
+  createTimeTrialMarkerSnapshot,
+  createTimeTrialSetupKey,
+  TimeTrialPresentation,
+  TimeTrialWorldMarker
+} from "./timeTrialPresentation";
 import { WakeField } from "./wakeField";
 import { getBasePropagationSpeedMetersPerSecond } from "./waveMedium";
 import { renderPlayerChangelog } from "./playerChangelog";
@@ -139,6 +146,7 @@ const sceneMenuBackdrop = requireElement<HTMLDivElement>("#scene-menu-backdrop")
 const sceneMenu = requireElement<HTMLElement>("#scene-menu");
 const resumeButton = requireElement<HTMLButtonElement>("#resume-button");
 const exitToMainMenuButton = requireElement<HTMLButtonElement>("#exit-to-main-menu-button");
+const retryTimeTrialButton = requireElement<HTMLButtonElement>("#retry-time-trial-button");
 const versionLink = requireElement<HTMLButtonElement>("#version-link");
 const changelogBackdrop = requireElement<HTMLDivElement>("#changelog-backdrop");
 const changelogDialog = requireElement<HTMLElement>("#changelog-dialog");
@@ -444,6 +452,27 @@ const trainingRun = new TrainingRun(scene, {
   spawnEchoAtTrackFraction: spawnTrainingEchoAtTrackFraction,
   spawnCelebrationPulse: spawnTrainingCelebrationPulse
 });
+let timeTrialSetupKey = "";
+const timeTrial = new TimeTrial({
+  storage: getSafeLocalStorage(),
+  onEvent: ({ type, snapshot }) => {
+    debugEvent(`timeTrial.${type}`, `Time Trial ${type}`, { backendId: "webgl", ...snapshot }, "info");
+    if (type === "finish") {
+      player.velocity.set(0, 0, 0);
+      releaseTouchControls();
+      if (document.pointerLockElement === renderer.domElement) {
+        suppressNextPointerUnlockMenu = true;
+        document.exitPointerLock();
+      }
+      gamepad.playHaptic({ durationMs: 220, strongMagnitude: 0.4, weakMagnitude: 0.3 });
+    }
+  }
+});
+const timeTrialPresentation = new TimeTrialPresentation(requireElement<HTMLElement>("#time-trial"), {
+  onRetry: retryTimeTrial,
+  onExit: () => showMainMenu()
+});
+const timeTrialWorldMarker = new TimeTrialWorldMarker(scene);
 let particles = new ParticleVeil(scene, preset.particleBudget, getPixelRatio(), particleRandom);
 let pulseLights = new PulseLightRig(scene, preset.pulseLightCount);
 
@@ -596,7 +625,65 @@ function applyPlayMode(mode: PlayModeId, reason: string): void {
     seedStartupPulses(simulationTimeSeconds);
     seedEchoZones(simulationTimeSeconds);
   }
+  if (isTimeTrialMode()) beginTimeTrial();
   updateStats(0, simulationTimeSeconds);
+}
+
+function isTimeTrialMode(): boolean {
+  return activePlayMode === "track" && !isRenderBenchmarkEnabled();
+}
+
+function beginTimeTrial(): void {
+  timeTrialSetupKey = createTimeTrialSetupKey(settings, raceTrack);
+  timeTrial.start(raceTrack, timeTrialSetupKey, player.position);
+}
+
+function restartTimeTrialRun(reason: string): void {
+  if (!isTimeTrialMode()) return;
+  const spawn = createTrackSpawnPoint();
+  releaseTouchControls();
+  player.resetForSession(spawn.position, spawn.facingYaw);
+  previousWakePlayerPosition.copy(player.position);
+  resetSimulationClock();
+  resetRuntimeState(reason);
+  seedStartupPulses(simulationTimeSeconds);
+  seedEchoZones(simulationTimeSeconds);
+  beginTimeTrial();
+  updateAppChrome();
+}
+
+function retryTimeTrial(): void {
+  if (!isTimeTrialMode()) return;
+  const rebuildPending = fieldRebuildTimeoutId !== 0;
+  cancelScheduledFieldRebuild();
+  restartTimeTrialRun("retry");
+  // A radius drag can still have a debounced rebuild waiting when Retry is pressed.
+  if (rebuildPending) rebuildFieldGeometry(preset, "time-trial-retry", { reseedEchoes: false });
+  setMenuVisible(false, false);
+  renderer.domElement.focus({ preventScroll: true });
+}
+
+function syncTimeTrialSetup(): void {
+  if (isTimeTrialMode() && timeTrial.getSnapshot().status !== "inactive"
+      && timeTrialSetupKey !== createTimeTrialSetupKey(settings, raceTrack)) {
+    restartTimeTrialRun("setup-change");
+  }
+}
+
+function timeTrialLocksMovement(): boolean {
+  if (!isTimeTrialMode()) return false;
+  const status = timeTrial.getSnapshot().status;
+  return status === "countdown" || status === "finished";
+}
+
+function updateTimeTrialPresentation(): void {
+  retryTimeTrialButton.hidden = !isTimeTrialMode();
+  timeTrialPresentation.update(timeTrial.getSnapshot(), isTimeTrialMode() && appState !== "mainMenu", appState === "paused");
+  timeTrialWorldMarker.update(
+    isTimeTrialMode() ? createTimeTrialMarkerSnapshot(timeTrial.getNextGate(), sampleFieldHeight) : undefined,
+    simulationTimeSeconds
+  );
+  updateMobileControlsVisibility();
 }
 
 function resetSimulationClock(): void {
@@ -610,6 +697,7 @@ function resetRuntimeState(reason: string): void {
   rippleSources.clear();
   echoZones.clear();
   trainingRun.reset(reason);
+  timeTrial.reset(reason);
   particles.clear();
   pulseLights.clear();
   wakeField.reset(reason);
@@ -674,7 +762,7 @@ function syncRaceTrackArena(nextPreset: QualityPreset, reason: string): void {
 
 function getPlayModeLabel(): string {
   if (activePlayMode === "arena") return "Arena";
-  if (activePlayMode === "track") return "Track";
+  if (activePlayMode === "track") return "Time Trial";
   if (activePlayMode === "training") return "Training";
   return "Menu";
 }
@@ -712,6 +800,7 @@ function updateAppChrome(): void {
     ? `${getPlayModeLabel()} / ${preset.label}`
     : preset.label;
   updateTrainingHud();
+  updateTimeTrialPresentation();
   updateMobileControlsVisibility();
   setPerfOverlayVisible(perfOverlayVisible);
 }
@@ -766,6 +855,8 @@ function runSimulationFrame(rawDelta: number): number {
     return 0;
   }
 
+  syncTimeTrialSetup();
+
   let remainingDelta = Math.min(Math.max(0, rawDelta), MAX_SIM_FRAME_SECONDS);
   let simulatedDelta = 0;
   while (remainingDelta > MIN_SIM_REMAINING_SECONDS && lastSimStepCount < MAX_SIM_STEPS_PER_FRAME) {
@@ -782,8 +873,21 @@ function runSimulationFrame(rawDelta: number): number {
 }
 
 function updateSimulationStep(delta: number, time: number): void {
+  let movementDelta = delta;
+  if (isTimeTrialMode()) {
+    const trial = timeTrial.getSnapshot();
+    if (trial.status === "countdown") {
+      const countdownDelta = Math.min(delta, trial.countdownSeconds);
+      // Clear held input while stationary, then unlock movement and the race
+      // clock together for any part of this step that falls after GO.
+      player.update(0, time - delta + countdownDelta);
+      timeTrial.update(countdownDelta, player.position);
+      movementDelta -= countdownDelta;
+    }
+  }
   if (isRenderBenchmarkEnabled()) updateBenchmarkPlayer(delta, time);
-  else player.update(delta, time);
+  else if (movementDelta > 0) player.update(timeTrialLocksMovement() ? 0 : movementDelta, time);
+  if (isTimeTrialMode() && movementDelta > 0) timeTrial.update(movementDelta, player.position);
   const playerTelemetry = player.getTelemetry();
   if (activePlayMode === "training") {
     trainingRun.update({
@@ -819,6 +923,7 @@ function renderPresentation(
   arenaBarrier.update(time);
   updateSceneLightSourceVisuals(time);
   echoZones.update(time);
+  updateTimeTrialPresentation();
   const effectiveBloomStrength = getEffectiveBloomStrength();
   pulseLights.update(
     rippleSources.getActiveLightSources(time),
@@ -952,6 +1057,8 @@ function describeWebGlVisualCapture(tick: number): Readonly<Record<string, unkno
     fieldPalette: settings.fieldPaletteId,
     resolvedFieldPalette: resolveFieldPaletteForProfile(settings.fieldPaletteId, "webgl-reference"),
     playMode: activePlayMode ?? "none",
+    timeTrial: isTimeTrialMode() ? timeTrial.getSnapshot() : null,
+    timeTrialGate: isTimeTrialMode() ? timeTrial.getNextGate() : null,
     tick,
     simulationTimeSeconds,
     qualityId: preset.id,
@@ -1340,6 +1447,7 @@ function wireControls(): void {
   exitToMainMenuButton.addEventListener("click", () => {
     showMainMenu();
   });
+  retryTimeTrialButton.addEventListener("click", retryTimeTrial);
   sceneMenuBackdrop.addEventListener("pointerdown", (event) => {
     if (event.target === sceneMenuBackdrop) setMenuVisible(false);
   });
@@ -1435,6 +1543,7 @@ function wireControls(): void {
     );
     player.setSurfaceGrip(settings.surfaceGrip);
     updateSurfaceGripValue();
+    syncTimeTrialSetup();
   });
   leftStickSensitivitySlider.addEventListener("input", () => {
     settings.gamepadSensitivity = {
@@ -1585,7 +1694,7 @@ function readLocalStorageValue(key: string): string | null {
 }
 
 function areSceneInputsEnabled(): boolean {
-  return appState === "playing" && !changelogVisible;
+  return appState === "playing" && !changelogVisible && !timeTrialLocksMovement();
 }
 
 function getEffectiveBloomStrength(): number {
@@ -1638,19 +1747,22 @@ function handleGamepadUiInput(): void {
     return;
   }
 
-  if (appState === "playing") return;
   const root = getActiveGamepadMenuRoot();
   if (!root) return;
 
-  const verticalDirection = consumeGamepadNavigationPair("up", "down");
-  if (verticalDirection !== 0) {
-    moveGamepadFocus(root, verticalDirection);
-  }
+  const allowNavigation = root !== timeTrialPresentation.resultsElement
+    || timeTrialPresentation.allowResultsNavigation(state.leftStick.magnitude);
+  if (allowNavigation) {
+    const verticalDirection = consumeGamepadNavigationPair("up", "down");
+    if (verticalDirection !== 0) {
+      moveGamepadFocus(root, verticalDirection);
+    }
 
-  const horizontalDirection = consumeGamepadNavigationPair("left", "right");
-  if (horizontalDirection !== 0) {
-    const adjusted = adjustFocusedGamepadControl(horizontalDirection);
-    if (!adjusted && appState === "mainMenu") moveGamepadFocus(root, horizontalDirection);
+    const horizontalDirection = consumeGamepadNavigationPair("left", "right");
+    if (horizontalDirection !== 0) {
+      const adjusted = adjustFocusedGamepadControl(horizontalDirection);
+      if (!adjusted && appState === "mainMenu") moveGamepadFocus(root, horizontalDirection);
+    }
   }
 
   if (!gamepad.consumePress(GAMEPAD_BUTTON.primary)) return;
@@ -1672,6 +1784,7 @@ function getActiveGamepadMenuRoot(): HTMLElement | null {
   if (changelogVisible) return changelogDialog;
   if (appState === "mainMenu") return mainMenu;
   if (appState === "paused") return sceneMenu;
+  if (isTimeTrialMode() && timeTrial.getSnapshot().status === "finished") return timeTrialPresentation.resultsElement;
   return null;
 }
 
@@ -1788,6 +1901,13 @@ function handleGlobalKeyDown(event: KeyboardEvent): void {
     event.preventDefault();
     event.stopImmediatePropagation();
     setPerfOverlayVisible(!perfOverlayVisible);
+    return;
+  }
+
+  if (event.code === "KeyR" && !event.repeat && isTimeTrialMode() && !changelogVisible) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    retryTimeTrial();
     return;
   }
 
@@ -1922,10 +2042,12 @@ function applyTouchStick(state: TouchStickState, clientX: number, clientY: numbe
 }
 
 function releaseTouchControls(): void {
-  for (const state of activeTouchSticks.values()) {
-    state.knob.style.transform = "translate3d(-50%, -50%, 0)";
-  }
+  const releasedSticks = Array.from(activeTouchSticks);
   activeTouchSticks.clear();
+  for (const [pointerId, state] of releasedSticks) {
+    state.knob.style.transform = "translate3d(-50%, -50%, 0)";
+    if (state.element.hasPointerCapture(pointerId)) state.element.releasePointerCapture(pointerId);
+  }
   player.setMobileMoveIntent(0, 0);
   player.setMobileLookIntent(0, 0);
 }
@@ -1975,6 +2097,7 @@ function updatePlayerSpeedSettingsFromControls(changedSlider: "base" | "boost"):
   });
   player.setSpeedSettings(settings.playerSpeed);
   syncPlayerSpeedControls();
+  syncTimeTrialSetup();
 }
 
 function syncPlayerSpeedControls(): void {
@@ -2038,6 +2161,7 @@ function rebuildFieldGeometry(
     syncRaceTrackArena(nextPreset, reason);
   }
   rippleField.rebuild(nextPreset, getActiveFieldPlacementClipper());
+  syncTimeTrialSetup();
   wakeField.reset(reason);
   updateStageFloor(nextPreset);
   const reseededEchoes = options.reseedEchoes ?? activePlayMode !== null;

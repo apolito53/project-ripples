@@ -23,8 +23,8 @@
               <small>Controls Warmup</small>
             </button>
             <button id="start-track-button" class="mode-button mode-button--track" type="button">
-              <span>Track</span>
-              <small>Prototype Loop</small>
+              <span>Time Trial</span>
+              <small>3 Laps · Beat Your Best</small>
             </button>
             <button id="start-arena-button" class="mode-button mode-button--arena" type="button">
               <span>Arena</span>
@@ -59,6 +59,8 @@
         <div id="training-progress" class="training-progress" aria-label="Training progress"></div>
       </section>
 
+      <section id="time-trial" class="time-trial" aria-label="Time Trial" hidden></section>
+
       <div id="scene-menu-backdrop" class="scene-menu-backdrop" hidden>
         <section id="scene-menu" class="scene-menu" aria-label="Pause menu" role="dialog" aria-modal="true" tabindex="-1">
           <header class="scene-menu__header">
@@ -68,6 +70,7 @@
 
           <div class="pause-actions" aria-label="Pause actions">
             <button id="resume-button" class="resume-button" type="button">Resume</button>
+            <button id="retry-time-trial-button" class="secondary-menu-button" type="button" hidden>Retry Time Trial</button>
             <button id="exit-to-main-menu-button" class="secondary-menu-button" type="button">Exit To Main Menu</button>
           </div>
 

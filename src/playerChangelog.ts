@@ -1,6 +1,14 @@
 // Visitor-facing notes, newest first. Update these for visible production changes.
 export const playerReleases = [
   {
+    title: "Time trial racing",
+    changes: [
+      "Race three laps of the existing course, following the checkpoint gates in order.",
+      "Get a countdown, live lap and total times, and a finish screen with your lap splits.",
+      "Beat your personal best for the current course and handling setup, then race again with R or the retry button.",
+    ],
+  },
+  {
     title: "Recent improvements",
     changes: [
       "Switch between WebGL and WebGPU from the pause menu, keeping your mode and settings when the lab reloads.",

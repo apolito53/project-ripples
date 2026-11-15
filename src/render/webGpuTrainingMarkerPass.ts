@@ -1,7 +1,7 @@
 /// <reference types="@webgpu/types" />
 
 import { FIELD_DEPTH_FORMAT } from "../ripple/webGpuRippleFieldPreview";
-import type { RenderFrameInput } from "./types";
+import type { RenderFrameInput, RenderTrainingMarkerSnapshot } from "./types";
 import type { WebGpuDiagnosticLogger } from "./webgpu";
 import trainingMarkerSource from "./webGpuTrainingMarkerPass.wgsl?raw";
 
@@ -134,14 +134,17 @@ export class WebGpuTrainingMarkerPass {
 
   render(input: WebGpuTrainingMarkerFrameInput): number {
     const training = input.renderInput.training;
+    const trialMarker = input.renderInput.playMode === "track" ? input.renderInput.timeTrialMarker : undefined;
+    const marker = trialMarker ?? training.marker;
     this.stepId = training.stepId;
     this.stepIndex = training.stepIndex;
     this.stepCount = training.stepCount;
     this.trainingEnabled = training.enabled;
     this.trainingActive = training.active;
     this.trainingComplete = training.complete;
-    this.markerVisible = training.marker.visible;
-    this.enabled = input.renderInput.playMode === "training" && this.trainingEnabled && this.markerVisible;
+    this.markerVisible = marker.visible;
+    this.enabled = Boolean(trialMarker?.visible)
+      || (input.renderInput.playMode === "training" && this.trainingEnabled && this.markerVisible);
 
     if (!this.enabled || input.deviceLost) {
       this.passMs = 0;
@@ -150,7 +153,7 @@ export class WebGpuTrainingMarkerPass {
     }
 
     const startedAt = performance.now();
-    this.writeUniforms(input.renderInput);
+    this.writeUniforms(input.renderInput, marker);
     const pass = input.commandEncoder.beginRenderPass({
       label: "Ripple WebGPU Training marker render pass",
       colorAttachments: [{ view: input.targetView, loadOp: "load", storeOp: "store" }],
@@ -197,8 +200,7 @@ export class WebGpuTrainingMarkerPass {
     this.uniformBuffer.destroy();
   }
 
-  private writeUniforms(input: RenderFrameInput): void {
-    const marker = input.training.marker;
+  private writeUniforms(input: RenderFrameInput, marker: RenderTrainingMarkerSnapshot): void {
     for (let index = 0; index < 16; index += 1) {
       this.uniforms[index] = finiteOrDefault(input.camera.viewProjectionMatrix[index], index % 5 === 0 ? 1 : 0);
     }
@@ -217,7 +219,7 @@ export class WebGpuTrainingMarkerPass {
     this.uniforms[28] = marker.glowHeight;
     this.uniforms[29] = input.training.stepIndex;
     this.uniforms[30] = input.training.stepCount;
-    this.uniforms[31] = 0;
+    this.uniforms[31] = input.playMode === "track" && input.timeTrialMarker ? 1 : 0;
     this.device.queue.writeBuffer(this.uniformBuffer, 0, this.uniforms);
   }
 

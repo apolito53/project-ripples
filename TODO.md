@@ -5,17 +5,12 @@ concrete follow-ups that we actually intend to revisit.
 
 ## Resume On This Machine
 
-- Restore local npm/dependency tooling, then run `npm.cmd ci`, typecheck/build,
-  and the existing browser smoke coverage for Training/Track/Arena on WebGL
-  and explicit WebGPU, including Core and the renderer-switch handoff.
-  At the 2026-11-07 catch-up, `npm.cmd` was unavailable on PATH and dependencies
-  and build output were absent. Only the standalone benchmark-reporting and
-  smoke-harness verifiers plus script syntax checks were rerun; historical
-  browser/visual/performance results still need current-machine verification.
-- Reconcile configured ports `5183`, `5184`, `4183`, and `4184` with the
-  [central registry](../PORT_REGISTRY.md) before starting services. They were
-  imported as unreserved/pending, with no listener observed at catch-up;
-  recheck live listeners and OS exclusions before reserving or launching.
+- Dependencies and local startup are restored. `npm.cmd` is still absent on
+  the agent shell's PATH; the isolated npm CLI and launch command are recorded
+  in [WORKING_MEMORY](WORKING_MEMORY.md). Recheck service health before reuse.
+- Dev `5183` and logs `5184` are reserved in the [central registry](../PORT_REGISTRY.md).
+  Preview/benchmark `4183` and parity audit `4184` remain unreserved/pending;
+  reconcile live listeners and OS exclusions before starting those services.
 - Finish the existing local logger against the workspace standard, then verify
   an emitted browser error through collection and retrieval, including a
   receiver-unavailable case. Source inspection found daily JSONL appends without
@@ -26,6 +21,13 @@ concrete follow-ups that we actually intend to revisit.
   already exposes health, tail, events, and summary endpoints. Restrict local
   origins, bound disk retention, add the missing error coverage and visible
   nonblocking failure status, and document/verify the resulting behavior.
+
+## Current Gameplay
+
+- Playtest the first three-lap Time Trial with Anthony. Assess checkpoint
+  readability, course pacing, retry flow, and handling before choosing the next
+  game mechanic. The initial loop includes countdown, ordered directional
+  gates, lap splits, results, and setup-scoped personal bests on both backends.
 
 ## High Priority
 
@@ -59,14 +61,16 @@ concrete follow-ups that we actually intend to revisit.
   seam for startup fallback/runtime-loss recovery before considering a 5%
   allowlisted cohort.
 
-- Shape the lab into a racing-game prototype.
+- Extend the racing-game prototype after the first Time Trial playtest.
   First pass now has a wide non-crossing track ribbon inside the arena with
   bright glowing walls, heavy off-track dimming, track-scoped Echo placement,
   slide-and-bleed containment, a startup Training/Track/Arena split, track-only
   hex culling, hidden circular-arena shell visuals, and independent Track radius
   / hex-size tuning. Training Run now teaches the current handling kit before
-  free driving. Next racing steps: checkpoint/lap structure, speed-readable
-  effects, and eventually dedicated track design tooling.
+  free driving. The first Time Trial now supplies checkpoint/lap structure,
+  timing, saved personal bests, and quick retry. Dedicated track design tooling
+  remains a later possibility; current work prioritizes the playable loop over
+  further effects tuning.
 - Continue replacing brute-force particle density with more deliberate effects.
   Echo detonations now have a first layered poof-disc/glitter pass, but the
   broader particle system still needs a real split between sparkle mass, haze,

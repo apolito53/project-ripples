@@ -5,7 +5,9 @@ Reconstructed from surviving repository source and tracked evidence on
 
 - This is a standalone ripple-field visual lab with a developing racing
   prototype. Training teaches the movement kit, Track supplies a constrained
-  course, and Arena retains the sandbox. Checkpoints/laps remain backlog.
+  course, and Arena retains the sandbox. Track now runs a three-lap Time Trial
+  with seven ordered forward-crossing checkpoints per lap, split/total timing,
+  quick retry, and browser-local personal bests.
   Keep the lab standalone; possible reuse in `voxel-sandbox-engine` means
   harvesting patterns rather than merging it wholesale. See [TODO](TODO.md).
 - `src/main.ts` and `src/render/webGpuApp.ts` have separate app orchestration
@@ -13,6 +15,12 @@ Reconstructed from surviving repository source and tracked evidence on
   neutral render snapshots; there is no single shared gameplay loop. Preserve
   momentum-heavy handling, Track containment, named deterministic streams,
   and the shared contracts. The [code map](CODEBASE_INDEX.md) routes to owners.
+- Time Trial rules are renderer-independent in `src/timeTrial.ts`; both app
+  loops use the same controller and common HUD. Race time follows the existing
+  pause-aware simulation clock. Records are scoped to course size and
+  speed/grip setup; changing those settings restarts the run, while visual
+  tuning does not. Bump the course identity in `createTimeTrialSetupKey` if the
+  track layout or racing rules change in a way that invalidates old records.
 - WebGL is the default; Stage-0 automatic rollout remains a zero-percent
   cohort with `defaultEligible=false`. WebGPU is explicit and fails visibly
   when unavailable. Classic 3D is its default presentation/parity candidate;

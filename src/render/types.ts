@@ -222,6 +222,8 @@ export type RenderInput = {
   readonly fieldLayout: RippleFieldLayout;
   readonly raceTrack: RenderRaceTrackSnapshot;
   readonly training: RenderTrainingSnapshot;
+  /** The next race gate is independent of Training state. */
+  readonly timeTrialMarker?: RenderTrainingMarkerSnapshot;
   readonly viewport: RenderViewportSnapshot;
   readonly camera: {
     readonly position: RenderVector3Snapshot;

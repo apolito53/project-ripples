@@ -71,6 +71,23 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
   let centerGlow = 1.0 - smoothstep(0.05, 0.72, centerDistance);
   let pulse = 0.88 + sin(training.dimensions.w * 2.3 + input.kind * 1.7) * 0.12;
 
+  // The race gate spans the full course. Its fill must stay translucent at that
+  // scale, while the original smaller Training marker keeps its existing glow.
+  if (training.glow.w > 0.5) {
+    // The varying is perspective-interpolated; avoid exact float equality
+    // letting bright post fragments leak into the translucent gate fill.
+    if (input.kind > 2.5) {
+      let teal = mix(vec3f(0.02, 0.3, 0.35), vec3f(0.26, 0.9, 0.72), centerGlow);
+      return vec4f(teal * 0.45 * pulse, centerGlow * 0.07);
+    }
+    if (input.kind > 1.5) {
+      let pink = vec3f(1.0, 0.24, 0.8);
+      return vec4f(pink * (1.2 + boxShape * 0.5) * pulse, boxShape * 0.5);
+    }
+    let teal = vec3f(0.16, 1.0, 0.84);
+    return vec4f(teal * (1.3 + boxShape * 0.5) * pulse, boxShape * 0.6);
+  }
+
   if (input.kind == 2.0) {
     let magenta = vec3f(1.0, 0.2, 0.78);
     return vec4f(magenta * (3.0 + boxShape * 2.2) * pulse, boxShape * 0.34);

@@ -52,6 +52,12 @@ import {
 import { getSkyboxOption, isSkyboxId, SKYBOX_OPTIONS } from "../skybox";
 import { sampleFieldHeight } from "../terrain";
 import { TrainingRun, type TrainingCourse, type TrainingHudState } from "../trainingRun";
+import { TimeTrial } from "../timeTrial";
+import {
+  createTimeTrialMarkerSnapshot,
+  createTimeTrialSetupKey,
+  TimeTrialPresentation
+} from "../timeTrialPresentation";
 import { getBasePropagationSpeedMetersPerSecond } from "../waveMedium";
 import { renderPlayerChangelog } from "../playerChangelog";
 import packageMetadata from "../../package.json";
@@ -283,6 +289,7 @@ async function startWebGpuAppInternal(
   let pointerLockWasActive = false;
   let suppressNextPointerUnlockMenu = false;
   const uiAbortController = new AbortController();
+  const touchStickReleases = new Set<() => void>();
   let playerReference: PlayerRig | null = null;
   let visualCaptureReference: RenderVisualCaptureController | null = null;
   let initialReadinessFrameId = 0;
@@ -300,6 +307,7 @@ async function startWebGpuAppInternal(
         cleanupErrors.push(`${label}: ${error instanceof Error ? error.message : String(error)}`);
       }
     };
+    attempt("touch", releaseTouchControls);
     attempt("ui", () => uiAbortController.abort());
     const playerToDispose = playerReference;
     playerReference = null;
@@ -415,6 +423,26 @@ async function startWebGpuAppInternal(
     },
     spawnCelebrationPulse: (position, time) => spawnPulse(position, 0.46, ECHO_BURST_OPTIONS, time)
   });
+  let timeTrialSetupKey = "";
+  const timeTrial = new TimeTrial({
+    onEvent: ({ type, snapshot }) => {
+      debugEvent(`timeTrial.${type}`, `Time Trial ${type}`, { backendId: "webgpu", ...snapshot }, "info");
+      if (type === "finish") {
+        player.velocity.set(0, 0, 0);
+        releaseTouchControls();
+        if (document.pointerLockElement === runtime.canvas) {
+          suppressNextPointerUnlockMenu = true;
+          document.exitPointerLock();
+        }
+        gamepad.playHaptic({ durationMs: 220, strongMagnitude: 0.4, weakMagnitude: 0.3 });
+      }
+    }
+  });
+  const timeTrialPresentation = new TimeTrialPresentation(dom.timeTrial, {
+    onRetry: retryTimeTrial,
+    onExit: () => showMainMenu(),
+    signal: uiAbortController.signal
+  });
 
   const player = new PlayerRig({
     canvas: runtime.canvas,
@@ -437,7 +465,7 @@ async function startWebGpuAppInternal(
     speedSettings: settings.playerSpeed,
     surfaceGrip: settings.surfaceGrip,
     gamepadSensitivity: settings.gamepadSensitivity,
-    isInputEnabled: () => appState === "playing" && activePlayMode !== null && !changelogVisible
+    isInputEnabled: areSceneInputsEnabled
   });
   playerReference = player;
 
@@ -533,7 +561,59 @@ async function startWebGpuAppInternal(
       seedStartupPulses(simulationTimeSeconds);
       seedEchoZones(simulationTimeSeconds);
     }
+    if (isTimeTrialMode()) beginTimeTrial();
     updateTrainingHud();
+  }
+
+  function isTimeTrialMode(): boolean {
+    return activePlayMode === "track" && !isRenderBenchmarkEnabled();
+  }
+
+  function beginTimeTrial(): void {
+    timeTrialSetupKey = createTimeTrialSetupKey(settings, raceTrack);
+    timeTrial.start(raceTrack, timeTrialSetupKey, player.position);
+  }
+
+  function restartTimeTrialRun(reason: string): void {
+    if (!isTimeTrialMode()) return;
+    const spawn = createTrackSpawnPoint();
+    player.resetForSession(spawn.position, spawn.facingYaw);
+    previousPlayerPosition.copy(player.position);
+    resetSimulationClock();
+    resetRuntimeState(reason);
+    seedStartupPulses(simulationTimeSeconds);
+    seedEchoZones(simulationTimeSeconds);
+    beginTimeTrial();
+    updateAppChrome();
+  }
+
+  function retryTimeTrial(): void {
+    if (!isTimeTrialMode()) return;
+    restartTimeTrialRun("retry");
+    setMenuVisible(false);
+  }
+
+  function syncTimeTrialSetup(): boolean {
+    if (!isTimeTrialMode() || timeTrial.getSnapshot().status === "inactive"
+        || timeTrialSetupKey === createTimeTrialSetupKey(settings, raceTrack)) return false;
+    restartTimeTrialRun("setup-change");
+    return true;
+  }
+
+  function timeTrialLocksMovement(): boolean {
+    if (!isTimeTrialMode()) return false;
+    const status = timeTrial.getSnapshot().status;
+    return status === "countdown" || status === "finished";
+  }
+
+  function areSceneInputsEnabled(): boolean {
+    return appState === "playing" && activePlayMode !== null && !changelogVisible && !timeTrialLocksMovement();
+  }
+
+  function updateTimeTrialPresentation(): void {
+    dom.retryTimeTrialButton.hidden = !isTimeTrialMode();
+    timeTrialPresentation.update(timeTrial.getSnapshot(), isTimeTrialMode() && appState !== "mainMenu", appState === "paused");
+    updateMobileControlsVisibility();
   }
 
   function resetSimulationClock(): void {
@@ -544,9 +624,11 @@ async function startWebGpuAppInternal(
   }
 
   function resetRuntimeState(reason: string): void {
+    releaseTouchControls();
     rippleSources.clear();
     echoState.clear();
     trainingRun.reset(reason);
+    timeTrial.reset(reason);
     particleState.clear();
     runtime.resetSession(reason);
     nextEchoZoneAt = simulationTimeSeconds + ECHO_ZONE_SPAWN_INTERVAL_SECONDS;
@@ -561,6 +643,7 @@ async function startWebGpuAppInternal(
   function rebuildActiveModeAfterSettingsChange(reason: string): void {
     const rebuildStartedAt = performance.now();
     rebuildFieldLayout(reason);
+    const trialRestarted = syncTimeTrialSetup();
     let echoZonesReseeded = false;
 
     if (activePlayMode === "training") {
@@ -569,7 +652,7 @@ async function startWebGpuAppInternal(
       trainingRun.start(simulationTimeSeconds, player.position, player.getTelemetry(), raceTrack);
       nextEchoZoneAt = Infinity;
       echoZonesReseeded = true;
-    } else if (activePlayMode) {
+    } else if (activePlayMode && !trialRestarted) {
       echoState.clear();
       seedEchoZones(simulationTimeSeconds);
       echoZonesReseeded = true;
@@ -577,12 +660,12 @@ async function startWebGpuAppInternal(
 
     updateTrainingHud();
     updateAppChrome();
-    debugEvent("field.rebuild", "Rebuilt WebGPU field without resetting the active run", {
+    debugEvent("field.rebuild", trialRestarted ? "Rebuilt WebGPU field and restarted Time Trial" : "Rebuilt WebGPU field without resetting the active run", {
       backend: "webgpu",
       reason,
       mode: activePlayMode ?? "none",
       durationMs: roundMetric(performance.now() - rebuildStartedAt),
-      sessionPreserved: true,
+      sessionPreserved: !trialRestarted,
       simulationTimeSeconds: roundMetric(simulationTimeSeconds),
       playerPosition: vectorPayload(player.position),
       echoZonesReseeded,
@@ -889,6 +972,8 @@ async function startWebGpuAppInternal(
       fieldPalette: input.settings.fieldPaletteId,
       resolvedFieldPalette: fieldMetrics.fieldPalette,
       playMode: input.playMode,
+      timeTrial: isTimeTrialMode() ? timeTrial.getSnapshot() : null,
+      timeTrialGate: isTimeTrialMode() ? timeTrial.getNextGate() : null,
       tick,
       simulationTimeSeconds,
       qualityId: input.qualityPreset.id,
@@ -953,6 +1038,7 @@ async function startWebGpuAppInternal(
 
   function runSimulationFrame(rawDelta: number): number {
     if (appState !== "playing") return 0;
+    syncTimeTrialSetup();
     let remainingDelta = Math.min(Math.max(0, rawDelta), MAX_SIM_FRAME_SECONDS);
     let simulatedDelta = 0;
     let steps = 0;
@@ -960,8 +1046,20 @@ async function startWebGpuAppInternal(
     while (remainingDelta > MIN_SIM_REMAINING_SECONDS && steps < MAX_SIM_STEPS_PER_FRAME) {
       const stepDelta = Math.min(SIM_STEP_SECONDS, remainingDelta);
       simulationTimeSeconds += stepDelta;
+      let movementDelta = stepDelta;
+      if (isTimeTrialMode()) {
+        const trial = timeTrial.getSnapshot();
+        if (trial.status === "countdown") {
+          const countdownDelta = Math.min(stepDelta, trial.countdownSeconds);
+          // GO can fall inside a fixed step. Move and time only its remainder.
+          player.update(0, simulationTimeSeconds - stepDelta + countdownDelta);
+          timeTrial.update(countdownDelta, player.position);
+          movementDelta -= countdownDelta;
+        }
+      }
       if (isRenderBenchmarkEnabled()) updateBenchmarkPlayer(stepDelta, simulationTimeSeconds);
-      else player.update(stepDelta, simulationTimeSeconds);
+      else if (movementDelta > 0) player.update(timeTrialLocksMovement() ? 0 : movementDelta, simulationTimeSeconds);
+      if (isTimeTrialMode() && movementDelta > 0) timeTrial.update(movementDelta, player.position);
       if (activePlayMode === "training") {
         trainingRun.update({
           time: simulationTimeSeconds,
@@ -1028,6 +1126,7 @@ async function startWebGpuAppInternal(
       fieldLayout,
       raceTrack: createRaceTrackSnapshot(),
       training: createTrainingSnapshot(),
+      timeTrialMarker: isTimeTrialMode() ? createTimeTrialMarkerSnapshot(timeTrial.getNextGate(), sampleFieldHeight) : undefined,
       viewport: {
         width: viewport.width,
         height: viewport.height,
@@ -1345,6 +1444,7 @@ async function startWebGpuAppInternal(
   }
 
   function updateRuntimeUi(input: RenderFrameInput, rawDelta: number): void {
+    updateTimeTrialPresentation();
     const stats = runtime.getStats();
     const wake = runtime.getWakeMetrics();
     const field = runtime.getFieldMetrics();
@@ -1382,6 +1482,7 @@ async function startWebGpuAppInternal(
     dom.perfOverlayToggle.textContent = perfOverlayVisible ? "On" : "Off";
     dom.perfOverlayToggle.setAttribute("aria-pressed", String(perfOverlayVisible));
     updateTrainingHud();
+    updateTimeTrialPresentation();
     updateMobileControlsVisibility();
   }
 
@@ -1412,6 +1513,7 @@ async function startWebGpuAppInternal(
   function setMenuVisible(visible: boolean): void {
     if (appState === "mainMenu" || !activePlayMode) return;
     appState = visible ? "paused" : "playing";
+    if (visible) releaseTouchControls();
     if (visible && document.pointerLockElement === runtime.canvas) document.exitPointerLock();
     updateAppChrome();
     if (visible) dom.resumeButton.focus({ preventScroll: true });
@@ -1510,6 +1612,7 @@ async function startWebGpuAppInternal(
     dom.menuToggle.addEventListener("click", () => setMenuVisible(appState !== "paused"), listenerOptions);
     dom.resumeButton.addEventListener("click", () => setMenuVisible(false), listenerOptions);
     dom.exitToMainMenuButton.addEventListener("click", () => showMainMenu(), listenerOptions);
+    dom.retryTimeTrialButton.addEventListener("click", retryTimeTrial, listenerOptions);
     dom.versionLink.addEventListener("click", () => setChangelogVisible(true), listenerOptions);
     dom.mainMenuVersionLink.addEventListener("click", () => setChangelogVisible(true), listenerOptions);
     dom.changelogClose.addEventListener("click", () => setChangelogVisible(false), listenerOptions);
@@ -1543,6 +1646,7 @@ async function startWebGpuAppInternal(
     dom.surfaceGripSlider.addEventListener("input", () => {
       settings.surfaceGrip = THREE.MathUtils.clamp(Number(dom.surfaceGripSlider.value), SURFACE_GRIP_LIMITS.min, SURFACE_GRIP_LIMITS.max);
       player.setSurfaceGrip(settings.surfaceGrip);
+      syncTimeTrialSetup();
       syncControlValues();
       logSettingsChange("surfaceGrip", settings.surfaceGrip);
     }, listenerOptions);
@@ -1610,7 +1714,7 @@ async function startWebGpuAppInternal(
     }, listenerOptions);
     dom.pulseButton.addEventListener("pointerdown", (event) => {
       event.preventDefault();
-      const inputEnabled = appState === "playing" && activePlayMode !== null && !changelogVisible;
+      const inputEnabled = areSceneInputsEnabled();
       if (inputEnabled) player.triggerPulse();
       debugEvent("webgpu.pulse.button", "Forced WebGPU pulse button pressed", {
         ...readinessPayload(presentationProfile),
@@ -1625,6 +1729,11 @@ async function startWebGpuAppInternal(
         event.preventDefault();
         perfOverlayVisible = !perfOverlayVisible;
         updateAppChrome();
+        return;
+      }
+      if (event.code === "KeyR" && !event.repeat && isTimeTrialMode() && !changelogVisible) {
+        event.preventDefault();
+        retryTimeTrial();
         return;
       }
       if (event.code !== "Escape") return;
@@ -1683,17 +1792,20 @@ async function startWebGpuAppInternal(
       return;
     }
 
-    if (appState === "playing") return;
     const root = getActiveGamepadMenuRoot();
     if (!root) return;
 
-    const verticalDirection = consumeGamepadNavigationPair("up", "down");
-    if (verticalDirection !== 0) moveGamepadFocus(root, verticalDirection);
+    const allowNavigation = root !== timeTrialPresentation.resultsElement
+      || timeTrialPresentation.allowResultsNavigation(state.leftStick.magnitude);
+    if (allowNavigation) {
+      const verticalDirection = consumeGamepadNavigationPair("up", "down");
+      if (verticalDirection !== 0) moveGamepadFocus(root, verticalDirection);
 
-    const horizontalDirection = consumeGamepadNavigationPair("left", "right");
-    if (horizontalDirection !== 0) {
-      const adjusted = adjustFocusedGamepadControl(horizontalDirection);
-      if (!adjusted && appState === "mainMenu") moveGamepadFocus(root, horizontalDirection);
+      const horizontalDirection = consumeGamepadNavigationPair("left", "right");
+      if (horizontalDirection !== 0) {
+        const adjusted = adjustFocusedGamepadControl(horizontalDirection);
+        if (!adjusted && appState === "mainMenu") moveGamepadFocus(root, horizontalDirection);
+      }
     }
 
     if (!gamepad.consumePress(GAMEPAD_BUTTON.primary)) return;
@@ -1715,6 +1827,7 @@ async function startWebGpuAppInternal(
     if (changelogVisible) return dom.changelogDialog;
     if (appState === "mainMenu") return dom.mainMenu;
     if (appState === "paused") return dom.sceneMenu;
+    if (isTimeTrialMode() && timeTrial.getSnapshot().status === "finished") return timeTrialPresentation.resultsElement;
     return null;
   }
 
@@ -1857,6 +1970,7 @@ async function startWebGpuAppInternal(
       boostSpeedMetersPerSecond: Number(dom.boostSpeedSlider.value)
     });
     player.setSpeedSettings(settings.playerSpeed);
+    syncTimeTrialSetup();
     syncControlValues();
     logSettingsChange(changed === "base" ? "baseSpeed" : "boostSpeed",
       changed === "base" ? settings.playerSpeed.baseSpeedMetersPerSecond : settings.playerSpeed.boostSpeedMetersPerSecond);
@@ -1876,29 +1990,46 @@ async function startWebGpuAppInternal(
         if (kind === "move") player.setMobileMoveIntent(x, y);
         else player.setMobileLookIntent(x, y);
       };
+      const release = () => {
+        const capturedPointerId = pointerId;
+        pointerId = null;
+        knob.style.transform = "";
+        if (capturedPointerId !== null && stick.hasPointerCapture(capturedPointerId)) {
+          stick.releasePointerCapture(capturedPointerId);
+        }
+        if (kind === "move") player.setMobileMoveIntent(0, 0);
+        else player.setMobileLookIntent(0, 0);
+      };
+      touchStickReleases.add(release);
       stick.addEventListener("pointerdown", (event) => {
+        if (!areSceneInputsEnabled()) return;
+        release();
         pointerId = event.pointerId;
         stick.setPointerCapture(pointerId);
         update(event);
       }, listenerOptions);
       stick.addEventListener("pointermove", (event) => {
-        if (event.pointerId === pointerId) update(event);
+        if (event.pointerId === pointerId && areSceneInputsEnabled()) update(event);
       }, listenerOptions);
-      const release = (event: PointerEvent) => {
+      const releasePointer = (event: PointerEvent) => {
         if (event.pointerId !== pointerId) return;
-        pointerId = null;
-        knob.style.transform = "";
-        if (kind === "move") player.setMobileMoveIntent(0, 0);
-        else player.setMobileLookIntent(0, 0);
+        release();
       };
-      stick.addEventListener("pointerup", release, listenerOptions);
-      stick.addEventListener("pointercancel", release, listenerOptions);
+      stick.addEventListener("pointerup", releasePointer, listenerOptions);
+      stick.addEventListener("pointercancel", releasePointer, listenerOptions);
+      stick.addEventListener("lostpointercapture", releasePointer, listenerOptions);
     }
+  }
+
+  function releaseTouchControls(): void {
+    for (const release of touchStickReleases) release();
+    playerReference?.setMobileMoveIntent(0, 0);
+    playerReference?.setMobileLookIntent(0, 0);
   }
 
   function updateMobileControlsVisibility(): void {
     const coarse = window.matchMedia("(pointer: coarse), (hover: none)").matches;
-    dom.mobileControls.hidden = !(coarse && appState === "playing" && activePlayMode !== null);
+    dom.mobileControls.hidden = !(coarse && areSceneInputsEnabled());
   }
 
   function logSettingsChange(setting: string, value: unknown, extra: RippleDebugPayload = {}): void {
@@ -1947,7 +2078,7 @@ async function startWebGpuAppInternal(
 
   function getPlayModeLabel(): string {
     if (activePlayMode === "arena") return "Arena";
-    if (activePlayMode === "track") return "Track";
+    if (activePlayMode === "track") return "Time Trial";
     if (activePlayMode === "training") return "Training";
     return "Menu";
   }
@@ -2328,6 +2459,7 @@ function showWebGpuFatalError(
   dom.menuToggle.hidden = true;
   dom.sceneMenuBackdrop.hidden = true;
   dom.trainingHud.hidden = true;
+  dom.timeTrial.hidden = true;
   dom.mobileControls.hidden = true;
   dom.pulseButton.hidden = true;
   dom.qualityBadge.textContent = "WebGPU";
@@ -2381,11 +2513,13 @@ function getDom() {
     trainingTitle: requireElement<HTMLElement>("#training-title"),
     trainingInstruction: requireElement<HTMLElement>("#training-instruction"),
     trainingProgress: requireElement<HTMLElement>("#training-progress"),
+    timeTrial: requireElement<HTMLElement>("#time-trial"),
     menuToggle: requireElement<HTMLButtonElement>("#menu-toggle"),
     sceneMenuBackdrop: requireElement<HTMLDivElement>("#scene-menu-backdrop"),
     sceneMenu: requireElement<HTMLElement>("#scene-menu"),
     resumeButton: requireElement<HTMLButtonElement>("#resume-button"),
     exitToMainMenuButton: requireElement<HTMLButtonElement>("#exit-to-main-menu-button"),
+    retryTimeTrialButton: requireElement<HTMLButtonElement>("#retry-time-trial-button"),
     versionLink: requireElement<HTMLButtonElement>("#version-link"),
     qualitySelect: requireElement<HTMLSelectElement>("#quality-select"),
     skyboxSelect: requireElement<HTMLSelectElement>("#skybox-select"),
