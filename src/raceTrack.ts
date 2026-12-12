@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { PlayAreaConstraint } from "./controls";
 import { debugEvent, roundMetric, vectorPayload } from "./debugLog";
+import { createTrackCurve, getTrackWidthMeters, RIPPLE_LOOP, type TrackLayout } from "./trackLayouts";
 
 export type RaceTrackMaskSnapshot = {
   readonly width: number;
@@ -21,8 +22,6 @@ export type RaceTrackWallSnapshot = {
 const TRACK_MASK_SIZE = 512;
 const TRACK_CENTERLINE_SAMPLES = 384;
 const TRACK_WALL_SEGMENTS = 256;
-const TRACK_FULL_WIDTH_MIN_METERS = 46;
-const TRACK_FULL_WIDTH_MAX_METERS = 78;
 const TRACK_WALL_HEIGHT = 12;
 const TRACK_WALL_BASE_Y = -2.5;
 const TRACK_WALL_SPEED_BLEED_MAX = 0.08;
@@ -66,7 +65,8 @@ export class RaceTrack implements PlayAreaConstraint {
   private fieldRadius = 1;
   private arenaRadiusMeters = 1;
   private sceneUnitsPerMeter = 1;
-  private trackWidthMeters = TRACK_FULL_WIDTH_MIN_METERS;
+  private layout = RIPPLE_LOOP;
+  private trackWidthMeters = 1;
   private trackHalfWidthSceneUnits = 1;
   private lastWallContactLogSecond = -Infinity;
 
@@ -90,11 +90,12 @@ export class RaceTrack implements PlayAreaConstraint {
     this.setArena(fieldRadius, arenaRadiusMeters, "initial");
   }
 
-  setArena(fieldRadius: number, arenaRadiusMeters: number, reason = "arena"): void {
+  setArena(fieldRadius: number, arenaRadiusMeters: number, reason = "arena", layout: TrackLayout = this.layout): void {
+    this.layout = layout;
     this.fieldRadius = Math.max(1, fieldRadius);
     this.arenaRadiusMeters = Math.max(1, arenaRadiusMeters);
     this.sceneUnitsPerMeter = this.fieldRadius / this.arenaRadiusMeters;
-    this.trackWidthMeters = getTrackWidthMeters(this.arenaRadiusMeters);
+    this.trackWidthMeters = getTrackWidthMeters(layout, this.arenaRadiusMeters);
     this.trackHalfWidthSceneUnits = this.trackWidthMeters * this.sceneUnitsPerMeter * 0.5;
 
     this.rebuildCenterline();
@@ -103,6 +104,7 @@ export class RaceTrack implements PlayAreaConstraint {
 
     debugEvent("track.rebuild", "Rebuilt race track ribbon", {
       reason,
+      trackId: layout.id,
       fieldRadius: roundMetric(this.fieldRadius),
       arenaRadiusMeters: roundMetric(this.arenaRadiusMeters),
       trackWidthMeters: roundMetric(this.trackWidthMeters),
@@ -247,11 +249,7 @@ export class RaceTrack implements PlayAreaConstraint {
 
   private rebuildCenterline(): void {
     this.centerlineSamples.length = 0;
-    const curve = new THREE.CatmullRomCurve3(
-      TRACK_CONTROL_POINTS.map(([x, z]) => new THREE.Vector3(x * this.fieldRadius, 0, z * this.fieldRadius)),
-      true,
-      "centripetal"
-    );
+    const curve = createTrackCurve(this.layout, this.fieldRadius);
 
     for (let index = 0; index < TRACK_CENTERLINE_SAMPLES; index += 1) {
       const fraction = index / TRACK_CENTERLINE_SAMPLES;
@@ -359,26 +357,6 @@ export class RaceTrack implements PlayAreaConstraint {
       overshoot: roundMetric(nearest.lateralDistance - this.trackHalfWidthSceneUnits)
     }, "debug");
   }
-}
-
-const TRACK_CONTROL_POINTS: readonly (readonly [number, number])[] = [
-  [0.38, -0.62],
-  [0.66, -0.5],
-  [0.8, -0.2],
-  [0.76, 0.18],
-  [0.55, 0.52],
-  [0.2, 0.72],
-  [-0.2, 0.72],
-  [-0.56, 0.52],
-  [-0.78, 0.18],
-  [-0.74, -0.22],
-  [-0.48, -0.55],
-  [-0.08, -0.7]
-];
-
-function getTrackWidthMeters(arenaRadiusMeters: number): number {
-  const arena01 = THREE.MathUtils.clamp((arenaRadiusMeters - 100) / 300, 0, 1);
-  return THREE.MathUtils.lerp(TRACK_FULL_WIDTH_MIN_METERS, TRACK_FULL_WIDTH_MAX_METERS, arena01);
 }
 
 function createTrackWallGeometry(

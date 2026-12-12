@@ -1,27 +1,22 @@
 # Working Memory
 
-Source-based continuity reconstructed on 2026-11-07; current handoff updated
-2026-11-15 for the first playable Time Trial. No earlier memory-file contents
-were recovered.
+Reconstructed from surviving source on 2026-11-07. No earlier memory files
+were recovered. Handoff updated 2026-12-11.
 
-Anthony chose to prioritize making a game over further effects tuning. Track
-mode is now a three-lap Time Trial: three-second countdown, seven ordered
-forward checkpoint crossings per lap, lap/total timing, results with splits,
-quick retry, and browser-local personal bests. Select **Time Trial** on the
-main menu or open `http://127.0.0.1:5183/?mode=track`. `R` retries; controller
-A selects Race Again at the finish. Training and Arena remain available.
+The original Time Trial felt good in play. Anthony asked for more tracks,
+so handling and the three-lap rules are unchanged. Choose **Time Trial** at
+`http://127.0.0.1:5183/` for Ripple Loop, Jetstream, Undertow and Switchback.
+The picker shows maps, lap lengths and separate personal bests. The HUD map
+shows the pod in white and the next gate in pink. **Change Track** returns
+to the picker from results. [Startup modes](README.md#startup-modes) lists
+direct links and controls. WebGL remains the default. Use `?renderer=webgpu`
+for Classic 3D.
 
-`src/timeTrial.ts` owns renderer-independent rules. Both `src/main.ts` and
-`src/render/webGpuApp.ts` integrate them through their separate app loops;
-`src/timeTrialPresentation.ts` shares HUD/results and setup identity. Race time
-uses the pause-aware simulation clock. A course-size or speed/grip change
-restarts the run and selects a separate best; visual tuning preserves the run.
-The next gate is a shared neutral marker rendered by both backends. The
-renderer benchmark bypasses the race so its scripted workload remains isolated.
-
-WebGL remains the default and automatic rollout stays at zero. Explicit
-WebGPU defaults to Classic 3D; Core remains supported. The main and pause menu
-version pills show player-facing notes from `src/playerChangelog.ts`.
+Start with `src/trackLayouts.ts` for splines, width limits and record keys,
+`src/trackPicker.ts` for selection and maps, and `src/raceTrack.ts` for
+gameplay geometry. Both app loops share `src/timeTrial.ts` and
+`src/timeTrialPresentation.ts`. Local `timeTrial.*` events include `trackId`
+and `backendId`. Exclude URLs with `smokeRun=` when reading playtest results.
 
 Dependencies are installed and local startup works with the available bundled
 Node. `npm.cmd` is still absent on the agent shell's PATH. The isolated npm CLI
@@ -35,21 +30,17 @@ remain unreserved/pending. [Logging instructions](logs/README.md) cover recent
 logs; the existing retention, global error forwarding, origin restrictions,
 and collector-failure visibility gaps remain in [TODO](TODO.md).
 
-Verification: rule tests, typecheck, production build, presentation-policy,
-rollout-policy, and app/logging smoke checks passed. Final stock-Chrome WebGL
-and WebGPU gameplay runs completed all 24 gates at matching ticks through the
-real movement controller. They verified pause, all retry paths, held-stick
-results navigation, GO-boundary movement/timer synchronization, touch capture
-release across retry, split/results display, persistence after reload, setup
-isolation, visual-setting preservation, Training/Arena entry, and the main-menu
-changelog on both backends. The automated fixture used a 100 m course and
-30 m/s base speed; it is not a human playtest. Local captures and reports live
-under ignored `parity-results/time-trial-smoke/`. These checks do not repeat
-the historical long soaks or cross-hardware benchmark acceptance.
+The validation steps passed individually via the isolated CLI because nested
+`npm` commands need a PATH entry. Time Trial rule and geometry checks plus
+both renderer smokes passed. Headless Chrome with simulated gamepad input
+finished all four tracks at matching times and ticks on WebGL and WebGPU
+(100 m arena radius, 30 m/s base speed). Checked independent records, legacy
+key compatibility, retry, pause, touch reset, focus with a held stick, phone
+layouts and a Switchback renderer round trip. Local reports and captures live
+under ignored `parity-results/time-trial-smoke/`.
 
-The next useful action is Anthony's playtest of the racing loop: course pacing,
-checkpoint readability, handling, and retry flow. Do not automatically resume
-the older effects backlog. See the [code map](CODEBASE_INDEX.md),
+Next useful feedback is how the three new layouts drive at normal settings.
+Keep the focus on gameplay. See the [code map](CODEBASE_INDEX.md),
 [durable decisions](CRYSTALIZED_MEMORY.md), and [tasks](TODO.md).
 
 Pre-existing local edits in `AGENTS.md`, the README's top planning-route line,

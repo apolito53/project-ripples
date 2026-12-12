@@ -53,9 +53,10 @@ import { getSkyboxOption, isSkyboxId, SKYBOX_OPTIONS } from "../skybox";
 import { sampleFieldHeight } from "../terrain";
 import { TrainingRun, type TrainingCourse, type TrainingHudState } from "../trainingRun";
 import { TimeTrial } from "../timeTrial";
+import { createTimeTrialSetupKey, RIPPLE_LOOP, type TrackLayout } from "../trackLayouts";
+import { TrackPicker } from "../trackPicker";
 import {
   createTimeTrialMarkerSnapshot,
-  createTimeTrialSetupKey,
   TimeTrialPresentation
 } from "../timeTrialPresentation";
 import { getBasePropagationSpeedMetersPerSecond } from "../waveMedium";
@@ -193,7 +194,7 @@ declare global {
 }
 
 export type WebGpuCourseGameplay = PlayAreaConstraint & TrainingCourse & {
-  setArena(fieldRadius: number, arenaRadiusMeters: number, reason?: string): void;
+  setArena(fieldRadius: number, arenaRadiusMeters: number, reason?: string, layout?: TrackLayout): void;
   containsPoint(x: number, z: number, marginSceneUnits?: number): boolean;
   getFieldRadius(): number;
   getTrackWidthMeters(): number;
@@ -426,7 +427,7 @@ async function startWebGpuAppInternal(
   let timeTrialSetupKey = "";
   const timeTrial = new TimeTrial({
     onEvent: ({ type, snapshot }) => {
-      debugEvent(`timeTrial.${type}`, `Time Trial ${type}`, { backendId: "webgpu", ...snapshot }, "info");
+      debugEvent(`timeTrial.${type}`, `Time Trial ${type}`, { backendId: "webgpu", trackId: trackPicker.selected.id, ...snapshot }, "info");
       if (type === "finish") {
         player.velocity.set(0, 0, 0);
         releaseTouchControls();
@@ -438,8 +439,13 @@ async function startWebGpuAppInternal(
       }
     }
   });
+  const trackPicker = new TrackPicker(dom.mainMenu, settings, timeTrial, () => startGame("track"), uiAbortController.signal);
   const timeTrialPresentation = new TimeTrialPresentation(dom.timeTrial, {
     onRetry: retryTimeTrial,
+    onChangeTrack: () => {
+      showMainMenu(false);
+      trackPicker.open();
+    },
     onExit: () => showMainMenu(),
     signal: uiAbortController.signal
   });
@@ -544,7 +550,8 @@ async function startWebGpuAppInternal(
       preset = getQualityPreset(settings);
     }
 
-    raceTrack.setArena(preset.fieldRadius, settings.arenaRadiusMeters, `mode-${reason}`);
+    const layout = isTimeTrialMode() ? trackPicker.selected : RIPPLE_LOOP;
+    raceTrack.setArena(preset.fieldRadius, settings.arenaRadiusMeters, `mode-${reason}`, layout);
     const usesCourse = isCourseMode(mode);
     const spawn = usesCourse ? createTrackSpawnPoint() : createArenaSpawnPoint();
     const constraint: PlayAreaConstraint | null = usesCourse ? raceTrack : null;
@@ -570,7 +577,8 @@ async function startWebGpuAppInternal(
   }
 
   function beginTimeTrial(): void {
-    timeTrialSetupKey = createTimeTrialSetupKey(settings, raceTrack);
+    timeTrialSetupKey = createTimeTrialSetupKey(settings, trackPicker.selected, raceTrack.getFieldRadius());
+    timeTrialPresentation.setTrack(trackPicker.selected, raceTrack.getFieldRadius());
     timeTrial.start(raceTrack, timeTrialSetupKey, player.position);
   }
 
@@ -595,7 +603,7 @@ async function startWebGpuAppInternal(
 
   function syncTimeTrialSetup(): boolean {
     if (!isTimeTrialMode() || timeTrial.getSnapshot().status === "inactive"
-        || timeTrialSetupKey === createTimeTrialSetupKey(settings, raceTrack)) return false;
+        || timeTrialSetupKey === createTimeTrialSetupKey(settings, trackPicker.selected, raceTrack.getFieldRadius())) return false;
     restartTimeTrialRun("setup-change");
     return true;
   }
@@ -611,8 +619,9 @@ async function startWebGpuAppInternal(
   }
 
   function updateTimeTrialPresentation(): void {
-    dom.retryTimeTrialButton.hidden = !isTimeTrialMode();
-    timeTrialPresentation.update(timeTrial.getSnapshot(), isTimeTrialMode() && appState !== "mainMenu", appState === "paused");
+    const enabled = isTimeTrialMode();
+    dom.retryTimeTrialButton.hidden = !enabled;
+    timeTrialPresentation.update(timeTrial.getSnapshot(), enabled, appState === "paused", player.position, timeTrial.getNextGate());
     updateMobileControlsVisibility();
   }
 
@@ -973,6 +982,7 @@ async function startWebGpuAppInternal(
       resolvedFieldPalette: fieldMetrics.fieldPalette,
       playMode: input.playMode,
       timeTrial: isTimeTrialMode() ? timeTrial.getSnapshot() : null,
+      trackId: isTimeTrialMode() ? trackPicker.selected.id : null,
       timeTrialGate: isTimeTrialMode() ? timeTrial.getNextGate() : null,
       tick,
       simulationTimeSeconds,
@@ -1607,7 +1617,6 @@ async function startWebGpuAppInternal(
   function wireUi(): void {
     const listenerOptions = { signal: uiAbortController.signal };
     dom.startTrainingButton.addEventListener("click", () => startGame("training"), listenerOptions);
-    dom.startTrackButton.addEventListener("click", () => startGame("track"), listenerOptions);
     dom.startArenaButton.addEventListener("click", () => startGame("arena"), listenerOptions);
     dom.menuToggle.addEventListener("click", () => setMenuVisible(appState !== "paused"), listenerOptions);
     dom.resumeButton.addEventListener("click", () => setMenuVisible(false), listenerOptions);
@@ -1737,6 +1746,7 @@ async function startWebGpuAppInternal(
         return;
       }
       if (event.code !== "Escape") return;
+      if (trackPicker.isOpen) return trackPicker.close();
       if (changelogVisible) {
         setChangelogVisible(false);
       } else if (appState !== "mainMenu") {
@@ -1764,6 +1774,7 @@ async function startWebGpuAppInternal(
   function handleGamepadUiInput(): void {
     const state = gamepad.getState();
     if (!state.connected) return;
+    if (trackPicker.isOpen) return trackPicker.handleGamepad(gamepad);
 
     if (gamepad.consumePress(GAMEPAD_BUTTON.view)) {
       perfOverlayVisible = !perfOverlayVisible;
@@ -2078,7 +2089,7 @@ async function startWebGpuAppInternal(
 
   function getPlayModeLabel(): string {
     if (activePlayMode === "arena") return "Arena";
-    if (activePlayMode === "track") return "Time Trial";
+    if (activePlayMode === "track") return isTimeTrialMode() ? trackPicker.selected.name : "Time Trial";
     if (activePlayMode === "training") return "Training";
     return "Menu";
   }

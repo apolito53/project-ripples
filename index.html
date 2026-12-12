@@ -24,7 +24,7 @@
             </button>
             <button id="start-track-button" class="mode-button mode-button--track" type="button">
               <span>Time Trial</span>
-              <small>3 Laps · Beat Your Best</small>
+              <small>4 Tracks · 3 Laps · Beat Your Best</small>
             </button>
             <button id="start-arena-button" class="mode-button mode-button--arena" type="button">
               <span>Arena</span>
@@ -35,6 +35,17 @@
             Controller: press any button to connect
           </p>
         </div>
+        <section class="track-picker" aria-labelledby="track-picker-title" hidden>
+          <header class="track-picker__header">
+            <div>
+              <p>Time Trial &nbsp; / &nbsp; 3 Laps</p>
+              <h2 id="track-picker-title">Choose a track</h2>
+            </div>
+            <button type="button" class="track-picker__back">Back</button>
+          </header>
+          <div class="track-picker__tracks"></div>
+          <p class="track-picker__hint">Arrows or D-pad to choose &nbsp; · &nbsp; Enter / A to race &nbsp; · &nbsp; Esc / B to go back</p>
+        </section>
       </section>
 
       <button id="menu-toggle" class="menu-toggle" type="button" aria-controls="scene-menu" aria-expanded="false" aria-label="Open pause menu" hidden>

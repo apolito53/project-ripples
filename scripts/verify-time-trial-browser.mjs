@@ -20,6 +20,7 @@ const MAX_RACE_TICKS = 12_000;
 const RACE_DEADLINE_MS = 8 * 60_000;
 const DRIVE_CHUNK_TICKS = 6;
 const LOOK_AHEAD_SEGMENTS = 6;
+const TRACK_IDS = ["ripple-loop", "jetstream", "undertow", "switchback"];
 const args = process.argv.slice(2);
 const backendOption = args.find((value) => value.startsWith("--renderer="))?.slice("--renderer=".length) ??
   args.find((value) => !value.startsWith("-")) ?? "both";
@@ -84,11 +85,14 @@ async function verifyBackend(browserInstance, backendId) {
     await configureRaceFromMenu(page, backendId);
     await connectMockGamepad(page);
     await page.locator("#start-track-button").click();
+    await verifyTrackPicker(page, backendId);
+    await tapGamepadButton(page, GAMEPAD_BUTTON.primary);
     await page.locator("#main-menu").waitFor({ state: "hidden" });
     await page.locator(".time-trial__countdown:not([hidden])").waitFor();
     const start = await captureVisualState(page);
     assert.equal(start.backendId, backendId);
     assert.equal(start.playMode, "track");
+    assert.equal(start.trackId, "ripple-loop");
     assert.equal(start.timeTrial?.status, "countdown");
     assert.equal(start.timeTrial.lap, 1);
     assert.equal(start.timeTrial.checkpoint, 0);
@@ -146,6 +150,7 @@ async function verifyBackend(browserInstance, backendId) {
     await configureRaceFromMenu(page, backendId);
     await connectMockGamepad(page);
     await page.locator("#start-track-button").click();
+    await page.locator('[data-track-id="ripple-loop"]').click();
     const reloaded = await captureVisualState(page);
     assert.equal(reloaded.timeTrial.status, "countdown");
     assertNear(reloaded.timeTrial.bestSeconds, trial.bestSeconds, 0.0001, "best after reload");
@@ -153,16 +158,18 @@ async function verifyBackend(browserInstance, backendId) {
     assert.equal((await page.locator("[data-trial-best-time]").textContent())?.trim(), formatTime(trial.bestSeconds));
 
     await verifyRetryAndSetupScope(page, reloaded, trial.bestSeconds);
+    const otherTracks = await driveOtherTracks(page, backendId, reloaded);
     await smokeArena(page, backendId);
     await verifyTouchReset(browserInstance, backendId, url);
     assert.deepEqual(errors, [], `${backendId} emitted browser errors: ${errors.join("\n")}`);
-    console.log(`[time-trial:${backendId}] OK: 24 ordered gates, 3 laps, retry, pause and saved best (${formatTime(trial.elapsedSeconds)})`);
+    console.log(`[time-trial:${backendId}] OK: 4 tracks, 96 ordered gates, 12 laps, retry, pause and independent bests`);
     return {
       backendId,
       passed: true,
       raceTicks: completed.ticks,
       timeSeconds: trial.elapsedSeconds,
       lapTimesSeconds: trial.lapTimesSeconds,
+      otherTracks,
       checks: [
         "menu entry, countdown input lock and movement-clock synchronization at GO",
         "pause freezes clock and player; resume advances clock",
@@ -171,6 +178,7 @@ async function verifyBackend(browserInstance, backendId) {
         "three lap splits, results and first personal best",
         "results controller selection, pause retry and keyboard retry",
         "personal best persists after reload and is scoped to the handling setup",
+        "track picker, distinct playable layouts, Change Track and independent records",
         "held touch capture is released on retry and only a fresh touch moves the player",
         "Training and Arena entry, and player changelog"
       ],
@@ -188,6 +196,85 @@ async function verifyBackend(browserInstance, backendId) {
 async function openApp(page, url, backendId) {
   await page.goto(url, { waitUntil: "domcontentloaded", timeout: 45_000 });
   await waitForApp(page, backendId);
+}
+
+async function verifyTrackPicker(page, backendId) {
+  const cards = page.locator(".track-card");
+  assert.deepEqual(await cards.evaluateAll((items) => items.map((card) => card.dataset.trackId)), TRACK_IDS);
+  assert.equal(await page.locator("#menu-toggle").isVisible(), false);
+  await page.screenshot({ path: screenshotPath(backendId, "tracks") });
+  await tapGamepadButton(page, GAMEPAD_BUTTON.dpadRight);
+  assert.equal(await page.locator(":focus").getAttribute("data-track-id"), "jetstream");
+  await tapGamepadButton(page, GAMEPAD_BUTTON.secondary);
+  assert.equal(await page.locator(":focus").getAttribute("id"), "start-track-button");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await page.locator(":focus").getAttribute("data-track-id"), "undertow");
+  await page.keyboard.press("Escape");
+  await tapGamepadButton(page, GAMEPAD_BUTTON.primary);
+  assert.equal(await page.locator(":focus").getAttribute("data-track-id"), "ripple-loop");
+}
+
+async function driveOtherTracks(page, backendId, original) {
+  const results = [];
+  const digests = new Set([original.course.wallDigest]);
+  const masks = new Set([original.course.maskDigest]);
+  await page.locator("#menu-toggle").click();
+  await page.locator("#exit-to-main-menu-button").click();
+  await page.locator("#start-track-button").click();
+  for (const id of TRACK_IDS.slice(1)) {
+    const card = page.locator(`[data-track-id="${id}"]`);
+    assert.equal(await card.locator("b").textContent(), "—");
+    await card.click();
+    const initial = await captureVisualState(page);
+    assert.equal(initial.trackId, id);
+    assert.equal(new URL(page.url()).searchParams.get("track"), id);
+    assert.equal(await page.locator(".time-trial__map .track-map").isVisible(), true);
+    assert.equal(initial.timeTrial.status, "countdown");
+    assert.equal(initial.timeTrial.bestSeconds, null, `${id} inherited another track's best`);
+    assertNear(planarDistance(initial.player.position, initial.course.centerlineSamples[0]), 0, 0.001, "track spawn");
+    assert.equal(digests.has(initial.course.wallDigest), false, `${id} kept another track's walls`);
+    assert.equal(masks.has(initial.course.maskDigest), false, `${id} kept another track's mask`);
+    digests.add(initial.course.wallDigest);
+    masks.add(initial.course.maskDigest);
+    await assertCountdownBoundary(page, initial);
+    if (id === "switchback") {
+      await assertVisualChangeKeepsRace(page);
+      const resized = await captureVisualState(page);
+      assert.equal(resized.course.wallDigest, initial.course.wallDigest);
+      assert.equal(resized.course.maskDigest, initial.course.maskDigest);
+    }
+    const label = `${backendId}:${id}`;
+    const completed = await withDeadline(driveRace(page, label), RACE_DEADLINE_MS, label);
+    const trial = completed.snapshot.timeTrial;
+    assert.equal(trial.isNewBest, true);
+    assert.equal(trial.storageStatus, "available");
+    assert.deepEqual(completed.transitions.map((item) => item.ordinal), Array.from({ length: 24 }, (_, i) => i + 1));
+    await assertResultsUi(page, trial);
+    await page.locator("[data-trial-tracks]").click();
+    // Leave the last steering input held past the controller repeat interval.
+    await page.waitForTimeout(380);
+    assert.equal(await page.locator(":focus").getAttribute("data-track-id"), id);
+    assert.equal(await card.locator("b").textContent(), formatTime(trial.elapsedSeconds));
+    results.push({ id, timeSeconds: trial.elapsedSeconds, transitions: completed.transitions });
+  }
+  const originalCard = page.locator('[data-track-id="ripple-loop"]');
+  assert.equal(await originalCard.locator("b").textContent(), formatTime(original.timeTrial.bestSeconds));
+  await page.screenshot({ path: screenshotPath(backendId, "records") });
+  await page.locator(".track-picker__back").click();
+  await page.locator("#start-training-button").click();
+  const training = await captureVisualState(page);
+  assert.equal(training.course.wallDigest, original.course.wallDigest, "Training must use the original layout");
+  assert.equal(training.timeTrial, null);
+  await page.locator("#menu-toggle").click();
+  await page.locator("#exit-to-main-menu-button").click();
+  await page.locator("#start-track-button").click();
+  await originalCard.click();
+  const restored = await captureVisualState(page);
+  assert.equal(restored.course.wallDigest, original.course.wallDigest);
+  assert.equal(restored.course.maskDigest, original.course.maskDigest);
+  assert.equal(restored.timeTrial.bestSeconds, original.timeTrial.bestSeconds);
+  return results;
 }
 
 async function waitForApp(page, backendId) {
@@ -271,7 +358,8 @@ async function verifyTouchReset(browserInstance, backendId, url) {
 
   try {
     await openApp(page, url, backendId);
-    await page.locator("#start-track-button").click();
+    await page.locator("#start-track-button").tap();
+    await page.locator('[data-track-id="undertow"]').tap();
     await advanceUntilVisualState(page, {}, (snapshot) => snapshot.timeTrial?.status === "racing", "touch countdown", {
       maxTicks: 200, chunkTicks: 10
     });
@@ -505,6 +593,7 @@ async function smokeArena(page, backendId) {
   assert.equal(await page.locator("#changelog-dialog").isVisible(), true);
   assert.ok((await page.locator("#changelog-content").innerText()).includes("Time trial racing"),
     `${backendId} changelog did not show the Time trial racing notes.`);
+  assert.ok((await page.locator("#changelog-content").innerText()).includes("Three new tracks"));
   await page.locator("#changelog-close").click();
   await page.locator("#changelog-backdrop").waitFor({ state: "hidden" });
 }

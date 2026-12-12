@@ -24,10 +24,9 @@ concrete follow-ups that we actually intend to revisit.
 
 ## Current Gameplay
 
-- Playtest the first three-lap Time Trial with Anthony. Assess checkpoint
-  readability, course pacing, retry flow, and handling before choosing the next
-  game mechanic. The initial loop includes countdown, ordered directional
-  gates, lap splits, results, and setup-scoped personal bests on both backends.
+- Playtest the new circuits at normal driving speeds. Check how early the
+  linked turns on Undertow and the hairpins on Switchback read on the map,
+  and whether Jetstream leaves enough room to use boost out of the bend.
 
 ## High Priority
 
@@ -61,16 +60,6 @@ concrete follow-ups that we actually intend to revisit.
   seam for startup fallback/runtime-loss recovery before considering a 5%
   allowlisted cohort.
 
-- Extend the racing-game prototype after the first Time Trial playtest.
-  First pass now has a wide non-crossing track ribbon inside the arena with
-  bright glowing walls, heavy off-track dimming, track-scoped Echo placement,
-  slide-and-bleed containment, a startup Training/Track/Arena split, track-only
-  hex culling, hidden circular-arena shell visuals, and independent Track radius
-  / hex-size tuning. Training Run now teaches the current handling kit before
-  free driving. The first Time Trial now supplies checkpoint/lap structure,
-  timing, saved personal bests, and quick retry. Dedicated track design tooling
-  remains a later possibility; current work prioritizes the playable loop over
-  further effects tuning.
 - Continue replacing brute-force particle density with more deliberate effects.
   Echo detonations now have a first layered poof-disc/glitter pass, but the
   broader particle system still needs a real split between sparkle mass, haze,
@@ -111,6 +100,10 @@ concrete follow-ups that we actually intend to revisit.
 - Add a camera preset or screenshot mode for comparing visual changes quickly.
 
 ## Done / Recent Decisions
+
+- The first three-lap playtest felt good. Kept the handling and added
+  Jetstream, Undertow and Switchback alongside Ripple Loop with a map,
+  a track picker, per-track bests and a Change Track action at the finish.
 
 - Added a pause-menu WebGL/WebGPU segmented control backed by a controlled
   document reload. A versioned one-shot session handoff preserves the active

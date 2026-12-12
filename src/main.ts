@@ -83,9 +83,10 @@ import "./styles.css";
 import { sampleFieldHeight } from "./terrain";
 import { TrainingRun, type TrainingHudState } from "./trainingRun";
 import { TimeTrial } from "./timeTrial";
+import { createTimeTrialSetupKey, RIPPLE_LOOP } from "./trackLayouts";
+import { TrackPicker } from "./trackPicker";
 import {
   createTimeTrialMarkerSnapshot,
-  createTimeTrialSetupKey,
   TimeTrialPresentation,
   TimeTrialWorldMarker
 } from "./timeTrialPresentation";
@@ -445,7 +446,7 @@ const gamepad = new GamepadInput();
 const wakeField = new WakeField(renderer, preset);
 const raceTrack = new RaceTrack(scene, preset.fieldRadius, settings.arenaRadiusMeters);
 raceTrack.setVisible(false);
-let raceTrackArenaSignature = `${preset.fieldRadius}:${settings.arenaRadiusMeters}`;
+let raceTrackArenaSignature = `${RIPPLE_LOOP.id}:${preset.fieldRadius}:${settings.arenaRadiusMeters}`;
 const rippleField = new RippleField(scene, preset, wakeField.supportsVertexTextureSampling());
 const trainingRun = new TrainingRun(scene, {
   sampleHeight: sampleFieldHeight,
@@ -456,7 +457,7 @@ let timeTrialSetupKey = "";
 const timeTrial = new TimeTrial({
   storage: getSafeLocalStorage(),
   onEvent: ({ type, snapshot }) => {
-    debugEvent(`timeTrial.${type}`, `Time Trial ${type}`, { backendId: "webgl", ...snapshot }, "info");
+    debugEvent(`timeTrial.${type}`, `Time Trial ${type}`, { backendId: "webgl", trackId: trackPicker.selected.id, ...snapshot }, "info");
     if (type === "finish") {
       player.velocity.set(0, 0, 0);
       releaseTouchControls();
@@ -468,8 +469,13 @@ const timeTrial = new TimeTrial({
     }
   }
 });
+const trackPicker = new TrackPicker(mainMenu, settings, timeTrial, () => startGame("track"));
 const timeTrialPresentation = new TimeTrialPresentation(requireElement<HTMLElement>("#time-trial"), {
   onRetry: retryTimeTrial,
+  onChangeTrack: () => {
+    showMainMenu(false);
+    trackPicker.open();
+  },
   onExit: () => showMainMenu()
 });
 const timeTrialWorldMarker = new TimeTrialWorldMarker(scene);
@@ -634,7 +640,8 @@ function isTimeTrialMode(): boolean {
 }
 
 function beginTimeTrial(): void {
-  timeTrialSetupKey = createTimeTrialSetupKey(settings, raceTrack);
+  timeTrialSetupKey = createTimeTrialSetupKey(settings, trackPicker.selected, raceTrack.getFieldRadius());
+  timeTrialPresentation.setTrack(trackPicker.selected, raceTrack.getFieldRadius());
   timeTrial.start(raceTrack, timeTrialSetupKey, player.position);
 }
 
@@ -665,7 +672,7 @@ function retryTimeTrial(): void {
 
 function syncTimeTrialSetup(): void {
   if (isTimeTrialMode() && timeTrial.getSnapshot().status !== "inactive"
-      && timeTrialSetupKey !== createTimeTrialSetupKey(settings, raceTrack)) {
+      && timeTrialSetupKey !== createTimeTrialSetupKey(settings, trackPicker.selected, raceTrack.getFieldRadius())) {
     restartTimeTrialRun("setup-change");
   }
 }
@@ -677,12 +684,11 @@ function timeTrialLocksMovement(): boolean {
 }
 
 function updateTimeTrialPresentation(): void {
-  retryTimeTrialButton.hidden = !isTimeTrialMode();
-  timeTrialPresentation.update(timeTrial.getSnapshot(), isTimeTrialMode() && appState !== "mainMenu", appState === "paused");
-  timeTrialWorldMarker.update(
-    isTimeTrialMode() ? createTimeTrialMarkerSnapshot(timeTrial.getNextGate(), sampleFieldHeight) : undefined,
-    simulationTimeSeconds
-  );
+  const enabled = isTimeTrialMode();
+  const gate = enabled ? timeTrial.getNextGate() : null;
+  retryTimeTrialButton.hidden = !enabled;
+  timeTrialPresentation.update(timeTrial.getSnapshot(), enabled, appState === "paused", player.position, gate);
+  timeTrialWorldMarker.update(createTimeTrialMarkerSnapshot(gate, sampleFieldHeight), simulationTimeSeconds);
   updateMobileControlsVisibility();
 }
 
@@ -753,16 +759,17 @@ function isCourseMode(mode: PlayModeId | null): boolean {
 }
 
 function syncRaceTrackArena(nextPreset: QualityPreset, reason: string): void {
-  const signature = `${nextPreset.fieldRadius}:${settings.arenaRadiusMeters}`;
+  const layout = isTimeTrialMode() ? trackPicker.selected : RIPPLE_LOOP;
+  const signature = `${layout.id}:${nextPreset.fieldRadius}:${settings.arenaRadiusMeters}`;
   if (raceTrackArenaSignature === signature) return;
 
-  raceTrack.setArena(nextPreset.fieldRadius, settings.arenaRadiusMeters, reason);
+  raceTrack.setArena(nextPreset.fieldRadius, settings.arenaRadiusMeters, reason, layout);
   raceTrackArenaSignature = signature;
 }
 
 function getPlayModeLabel(): string {
   if (activePlayMode === "arena") return "Arena";
-  if (activePlayMode === "track") return "Time Trial";
+  if (activePlayMode === "track") return isTimeTrialMode() ? trackPicker.selected.name : "Time Trial";
   if (activePlayMode === "training") return "Training";
   return "Menu";
 }
@@ -1058,6 +1065,7 @@ function describeWebGlVisualCapture(tick: number): Readonly<Record<string, unkno
     resolvedFieldPalette: resolveFieldPaletteForProfile(settings.fieldPaletteId, "webgl-reference"),
     playMode: activePlayMode ?? "none",
     timeTrial: isTimeTrialMode() ? timeTrial.getSnapshot() : null,
+    trackId: isTimeTrialMode() ? trackPicker.selected.id : null,
     timeTrialGate: isTimeTrialMode() ? timeTrial.getNextGate() : null,
     tick,
     simulationTimeSeconds,
@@ -1454,9 +1462,6 @@ function wireControls(): void {
   startTrainingButton.addEventListener("click", () => {
     startGame("training", "menu");
   });
-  startTrackButton.addEventListener("click", () => {
-    startGame("track", "menu");
-  });
   startArenaButton.addEventListener("click", () => {
     startGame("arena", "menu");
   });
@@ -1718,6 +1723,7 @@ function updateBinaryToggle(button: HTMLButtonElement, enabled: boolean): void {
 function handleGamepadUiInput(): void {
   const state = gamepad.getState();
   if (!state.connected) return;
+  if (trackPicker.isOpen) return trackPicker.handleGamepad(gamepad);
 
   // View is the controller-side diagnostics shortcut. It works everywhere so
   // performance tuning never requires reaching back for the keyboard.
@@ -1923,6 +1929,7 @@ function handleGlobalKeyDown(event: KeyboardEvent): void {
     return;
   }
 
+  if (trackPicker.isOpen) return trackPicker.close();
   if (appState === "mainMenu") return;
   setMenuVisible(appState !== "paused");
 }

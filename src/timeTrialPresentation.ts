@@ -1,27 +1,8 @@
 import * as THREE from "three";
-import type { LabSettings } from "./labSettings";
 import type { RenderTrainingMarkerSnapshot } from "./render/types";
-import { formatTimeTrialTime, type TimeTrialGate, type TimeTrialSnapshot } from "./timeTrial";
-
-type TimeTrialSetupCourse = {
-  getFieldRadius(): number;
-  getTrackWidthMeters(): number;
-  getSceneUnitsPerMeter(): number;
-};
-
-/** Keep records comparable when the course or handling changes. Visual settings are deliberately absent. */
-export function createTimeTrialSetupKey(settings: LabSettings, course: TimeTrialSetupCourse): string {
-  return JSON.stringify([
-    "ripple-loop-v1",
-    settings.arenaRadiusMeters,
-    course.getFieldRadius(),
-    course.getTrackWidthMeters(),
-    course.getSceneUnitsPerMeter(),
-    settings.playerSpeed.baseSpeedMetersPerSecond,
-    settings.playerSpeed.boostSpeedMetersPerSecond,
-    settings.surfaceGrip
-  ]);
-}
+import { formatTimeTrialTime, type TimeTrialGate, type TimeTrialPoint, type TimeTrialSnapshot } from "./timeTrial";
+import type { TrackLayout } from "./trackLayouts";
+import { createTrackMap } from "./trackPicker";
 
 /** One race display shared by both app loops. */
 export class TimeTrialPresentation {
@@ -41,16 +22,21 @@ export class TimeTrialPresentation {
   private readonly splits: HTMLElement;
   private readonly retryButton: HTMLButtonElement;
   private readonly storageNote: HTMLElement;
+  private mapScale = 1;
+  private podDot?: SVGCircleElement;
+  private gateDot?: SVGCircleElement;
+  private lastGate = -1;
   private lastSplitKey = "";
   private lastAnnouncement = "";
   private resultsNavigationReady = false;
 
   constructor(
     readonly element: HTMLElement,
-    actions: { onRetry(): void; onExit(): void; signal?: AbortSignal }
+    actions: { onRetry(): void; onExit(): void; onChangeTrack(): void; signal?: AbortSignal }
   ) {
     element.innerHTML = `
       <div class="time-trial__hud">
+        <div class="time-trial__map"></div>
         <div class="time-trial__heading"><h2></h2><button class="time-trial__quick-retry" type="button">Retry <kbd>R</kbd></button></div>
         <p class="time-trial__checkpoint"></p>
         <dl class="time-trial__times">
@@ -67,7 +53,11 @@ export class TimeTrialPresentation {
         <p class="time-trial__result-best"></p>
         <ol class="time-trial__splits" aria-label="Lap times"></ol>
         <p class="time-trial__storage-note" hidden></p>
-        <div class="time-trial__actions"><button class="resume-button" data-trial-retry type="button">Race Again <kbd>R</kbd></button><button class="secondary-menu-button" data-trial-exit type="button">Main Menu</button></div>
+        <div class="time-trial__actions">
+          <button class="resume-button" data-trial-retry type="button">Race Again <kbd>R</kbd></button>
+          <button class="secondary-menu-button" data-trial-tracks type="button">Change Track</button>
+          <button class="secondary-menu-button" data-trial-exit type="button">Main Menu</button>
+        </div>
         <p class="time-trial__hint">Controller: A select · Menu pause</p>
       </div>
       <p class="visually-hidden" role="status" aria-live="polite" aria-atomic="true" data-trial-announcement></p>`;
@@ -90,10 +80,26 @@ export class TimeTrialPresentation {
     const options = actions.signal ? { signal: actions.signal } : undefined;
     this.find(".time-trial__quick-retry").addEventListener("click", actions.onRetry, options);
     this.retryButton.addEventListener("click", actions.onRetry, options);
+    this.find("[data-trial-tracks]").addEventListener("click", actions.onChangeTrack, options);
     this.find("[data-trial-exit]").addEventListener("click", actions.onExit, options);
   }
 
-  update(snapshot: TimeTrialSnapshot, visible: boolean, paused: boolean): void {
+  setTrack(layout: TrackLayout, fieldRadius: number): void {
+    this.mapScale = 100 / fieldRadius;
+    this.lastGate = -1;
+    this.element.style.setProperty("--track-color", layout.color);
+    const map = this.find(".time-trial__map");
+    map.innerHTML = createTrackMap(layout);
+    this.podDot = map.querySelector<SVGCircleElement>(".track-map__pod")!;
+    this.gateDot = map.querySelector<SVGCircleElement>(".track-map__gate")!;
+    this.setText(this.find(".time-trial__countdown span"), layout.name);
+    this.setText(this.find(".time-trial__eyebrow"), `${layout.name} · 3 laps`);
+  }
+
+  update(
+    snapshot: TimeTrialSnapshot, visible: boolean, paused: boolean,
+    player: TimeTrialPoint, gate: TimeTrialGate | null
+  ): void {
     this.element.hidden = !visible || snapshot.status === "inactive";
     const finished = snapshot.status === "finished";
     const resultsWereHidden = this.resultsElement.hidden;
@@ -102,6 +108,14 @@ export class TimeTrialPresentation {
     this.resultsElement.hidden = !visible || !finished || paused;
     if (this.resultsElement.hidden) this.resultsNavigationReady = false;
     if (this.element.hidden) return;
+
+    if (this.podDot && this.gateDot && gate && !paused) {
+      this.moveDot(this.podDot, player);
+      if (this.lastGate !== gate.index) {
+        this.moveDot(this.gateDot, gate.position);
+        this.lastGate = gate.index;
+      }
+    }
 
     const currentLapTime = snapshot.elapsedSeconds - snapshot.lapTimesSeconds.reduce((sum, lap) => sum + lap, 0);
     this.setText(this.title, `Lap ${snapshot.lap} / ${snapshot.totalLaps}`);
@@ -154,6 +168,11 @@ export class TimeTrialPresentation {
     // Confirm stays immediately available; only directional menu input waits.
     if (stickMagnitude <= 0.2) this.resultsNavigationReady = true;
     return this.resultsNavigationReady;
+  }
+
+  private moveDot(dot: SVGCircleElement, point: TimeTrialPoint): void {
+    dot.setAttribute("cx", (point.x * this.mapScale).toFixed(1));
+    dot.setAttribute("cy", (point.z * this.mapScale).toFixed(1));
   }
 
   private find<T extends HTMLElement = HTMLElement>(selector: string): T {

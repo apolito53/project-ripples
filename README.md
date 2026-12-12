@@ -92,7 +92,7 @@ The same controller contract is active in WebGL and forced WebGPU.
 ## Startup Modes
 
 The lab has three startup modes: `Training Run`, `Time Trial`, and `Arena`.
-The Time Trial keeps the existing `?mode=track` shortcut.
+The original `?mode=track` shortcut starts Ripple Loop.
 
 `Training Run` is a short guided course warmup that teaches camera orbit,
 steering, movement, boosting, active controller braking, momentum/coasting,
@@ -100,20 +100,32 @@ jumping, Echo collection, and track wall sliding with a compact HUD and one
 scripted Echo. Its instructions and progress chips switch automatically between
 keyboard/mouse and gamepad language when a controller is connected.
 
-Training uses the same course walls, track-only hex culling, and hidden circular
-Arena shell as Track mode, but disables random Echo spawning so the lesson is
-deterministic.
+Training always uses Ripple Loop with the same walls, track-only hex culling,
+and hidden circular Arena shell as Time Trial. Random Echo spawning is disabled
+to keep the lesson deterministic.
 
-`Time Trial` is a three-lap race on the existing Track course. After the
-three-second countdown, pass the seven checkpoint gates in order and cross the
-finish line to complete each lap. Gates count forward crossings within the
-track width; going backward or skipping checkpoints does not advance the race.
-The HUD shows the next gate, lap time, total time, and personal best. The finish
-screen shows all three lap splits and lets you race again immediately.
+`Time Trial` opens a track picker with course maps, lap lengths and your best
+three-lap times for the current setup. Click or tap a track to race. With a
+keyboard or controller, use the arrows, D-pad or left stick to choose, Enter
+or A to race, and Esc or B to go back.
 
-Personal bests are stored in this browser for the current course size and
-base-speed, boost-speed, and grip settings. Changing those settings restarts
-the trial under its own record; visual tuning does not reset it. Pausing freezes
+| Track | Driving line | Direct start |
+| --- | --- | --- |
+| Ripple Loop | Carry speed through the original sweeping turns. | `?mode=track` |
+| Jetstream | Boost down the home straight and set up for the return bend. | `?mode=track&track=jetstream` |
+| Undertow | Change direction through linked S-bends. | `?mode=track&track=undertow` |
+| Switchback | Brake for the hairpins and accelerate around the long outer arc. | `?mode=track&track=switchback` |
+
+After the three-second countdown, pass the seven gates in order and cross the
+finish line each lap. Only forward crossings inside the track count. On the
+map, the white dot is your pod and the pink ring marks the next gate. The HUD
+shows lap time, total time and personal best. At the finish, review your three
+splits, race again or choose **Change Track**.
+
+Personal bests are stored in this browser for each layout, course size,
+base speed, boost speed and grip setting. Existing times belong to Ripple Loop.
+Changing course size or handling starts a new trial with its own record.
+Visual tuning preserves the current run. Pausing freezes
 the countdown and race clock. If browser storage is unavailable, the race still
 works and retains its best time for the current visit.
 
@@ -449,11 +461,12 @@ rollout.
 
 ## Development
 
-For race-rule changes, run `npm.cmd run verify:time-trial` and typecheck.
+For race rules or track geometry, run `npm.cmd run verify:time-trial` and
+typecheck. This checks wall clearance at three scales and record compatibility.
 For race HUD, controls, lifecycle, or backend integration changes, also run
 `npm.cmd run verify:time-trial:browser` (or append `-- webgl` / `-- webgpu`
-to select one backend). The browser check drives the course through the real
-movement controller and writes local evidence under ignored
+to select one backend). The browser check drives all four courses through the
+real movement controller with simulated input and writes local evidence under ignored
 `parity-results/time-trial-smoke/`. Renderer audits, hardware benchmarks, and
 long soaks remain separately selected checks for changes that need them.
 
@@ -551,8 +564,9 @@ Versioning:
 - `src/trainingRun.ts` owns the guided Training Run director: step definitions,
   current objective checks, marker placement, scripted Echo requests, completion
   pulse trigger, tutorial HUD state, and `training.*` diagnostics.
-- `src/raceTrack.ts` owns the first racing-game layer: the hardcoded
-  non-crossing sweeping loop, wide-ribbon collision, bright glowing course
+- `src/trackLayouts.ts` defines the four circuits, width limits and setup keys.
+  `src/trackPicker.ts` handles selection and draws the shared course maps.
+- `src/raceTrack.ts` turns a layout into ribbon collision, glowing course
   walls, generated surface mask, field-placement clip queries, and sparse
   `track.*` diagnostics.
 - `src/rippleField.ts` owns the circular shader-displaced instanced hex field,

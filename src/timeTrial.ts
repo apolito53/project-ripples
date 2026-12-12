@@ -78,7 +78,6 @@ export class TimeTrial {
   private bestSeconds: number | null = null;
   private isNewBest = false;
   private storageStatus: TimeTrialStorageStatus;
-  private canWriteBest = false;
   private setupKey = "";
   private gates: TimeTrialGate[] = [];
   private previousPosition: TimeTrialPoint = { x: 0, z: 0 };
@@ -117,7 +116,9 @@ export class TimeTrial {
 
     this.gates = gates;
     this.setupKey = setupKey;
-    this.loadBest();
+    const record = this.readBest(setupKey);
+    this.bestSeconds = record.bestSeconds;
+    this.storageStatus = record.storageStatus;
     this.status = "countdown";
     this.countdownSeconds = COUNTDOWN_SECONDS;
     this.lap = 1;
@@ -218,30 +219,27 @@ export class TimeTrial {
     return gate ? { ...gate, position: copyPoint(gate.position) } : null;
   }
 
-  private loadBest(): void {
-    const memoryBest = this.memoryBests.get(this.setupKey) ?? null;
-    this.bestSeconds = memoryBest;
-    this.canWriteBest = false;
-    if (!this.storage) {
-      this.storageStatus = "unavailable";
-      return;
-    }
-
+  /** The picker can preview any record without changing the active race. */
+  readBest(setupKey: string): Pick<TimeTrialSnapshot, "bestSeconds" | "storageStatus"> {
+    const bestSeconds = this.memoryBests.get(setupKey) ?? null;
+    if (!this.storage) return { bestSeconds, storageStatus: "unavailable" };
+    let record: string | null;
     try {
-      const record = this.storage.getItem(storageKey(this.setupKey));
-      this.canWriteBest = true;
-      this.storageStatus = "available";
-      if (record === null) return;
-      const parsed: unknown = JSON.parse(record);
-      if (!isBestRecord(parsed)) {
-        this.storageStatus = "invalid";
-        return;
-      }
-      this.bestSeconds = memoryBest === null ? parsed.bestSeconds : Math.min(memoryBest, parsed.bestSeconds);
+      record = this.storage.getItem(storageKey(setupKey));
     } catch {
-      // Invalid JSON is repairable; storage access failures must not overwrite
-      // an unknown existing best. Both leave the race playable.
-      this.storageStatus = this.canWriteBest ? "invalid" : "unavailable";
+      // Never overwrite an unknown record after a storage access failure.
+      return { bestSeconds, storageStatus: "unavailable" };
+    }
+    if (record === null) return { bestSeconds, storageStatus: "available" };
+    try {
+      const parsed: unknown = JSON.parse(record);
+      if (!isBestRecord(parsed)) return { bestSeconds, storageStatus: "invalid" };
+      return {
+        bestSeconds: bestSeconds === null ? parsed.bestSeconds : Math.min(bestSeconds, parsed.bestSeconds),
+        storageStatus: "available"
+      };
+    } catch {
+      return { bestSeconds, storageStatus: "invalid" };
     }
   }
 
@@ -250,7 +248,7 @@ export class TimeTrial {
     if (!this.isNewBest) return;
     this.bestSeconds = this.elapsedSeconds;
     this.memoryBests.set(this.setupKey, this.elapsedSeconds);
-    if (!this.storage || !this.canWriteBest) return;
+    if (!this.storage || this.storageStatus === "unavailable") return;
     try {
       this.storage.setItem(storageKey(this.setupKey), JSON.stringify({
         version: STORAGE_VERSION,

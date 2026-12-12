@@ -4,6 +4,12 @@
 
 ### Added
 
+- Added Jetstream, Undertow and Switchback alongside Ripple Loop. Both
+  renderers use the selected spline for walls, containment, field placement,
+  Echoes and gates. The picker and HUD share a course map. The finish screen
+  can return directly to the picker. Each layout has separate setup records,
+  with the original `ripple-loop-v1` key preserved. Training and scripted
+  benchmarks keep the original course. The browser verifier drives all four.
 - Added a three-lap Time Trial to Track mode, with a countdown, ordered
   forward-crossing checkpoints, lap/total timing, results, quick retry, and
   browser-local personal bests scoped to the course and handling setup.

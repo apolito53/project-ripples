@@ -17,10 +17,15 @@ Reconstructed from surviving repository source and tracked evidence on
   and the shared contracts. The [code map](CODEBASE_INDEX.md) routes to owners.
 - Time Trial rules are renderer-independent in `src/timeTrial.ts`; both app
   loops use the same controller and common HUD. Race time follows the existing
-  pause-aware simulation clock. Records are scoped to course size and
-  speed/grip setup; changing those settings restarts the run, while visual
-  tuning does not. Bump the course identity in `createTimeTrialSetupKey` if the
-  track layout or racing rules change in a way that invalidates old records.
+  pause-aware simulation clock. Records are scoped to layout, course size and
+  speed/grip setup. Changing those settings restarts the run. Visual tuning
+  preserves it. Keep the original `ripple-loop-v1` key for existing records.
+  Bump the relevant identity in `src/trackLayouts.ts` if layout or racing
+  rules change enough to invalidate old records.
+- The track picker, live map and both gameplay loops use the same normalized
+  splines. Keep adjacent sections separated at the minimum arena radius.
+  Width limits keep new inner walls from folding through hairpins. Training
+  and scripted renderer benchmarks stay on Ripple Loop for reproducibility.
 - WebGL is the default; Stage-0 automatic rollout remains a zero-percent
   cohort with `defaultEligible=false`. WebGPU is explicit and fails visibly
   when unavailable. Classic 3D is its default presentation/parity candidate;

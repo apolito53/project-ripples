@@ -433,6 +433,7 @@ async function verifyMenuTransitions(page, pageProblems, backendId) {
 
   for (const mode of modes) {
     await page.locator(mode.button).click();
+    if (mode.id === "track") await page.locator('[data-track-id="ripple-loop"]').click();
     await waitForRunEvent(page, smokeRun, "mode.select", (record) =>
       record.entry.payload.mode === mode.id && record.entry.payload.reason === "menu"
     );
@@ -1495,6 +1496,8 @@ async function verifyWebGpuTrackRender(page, pageProblems) {
   const second = await captureCanvasPng(page);
   assertAnimatedPng(first.png, second, "WebGPU Track diagnostic canvas");
 
+  // Time Trial ignores keyboard presses during the starting countdown.
+  await page.locator(".time-trial__countdown[hidden]").waitFor({ state: "attached" });
   await focusSceneCanvas(page);
   await page.keyboard.down("w");
   let trackSession;

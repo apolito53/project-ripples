@@ -3,15 +3,57 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import ts from "typescript";
 
-const sourcePath = path.resolve("src/timeTrial.ts");
-const source = await readFile(sourcePath, "utf8");
-const transpiled = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
-  fileName: sourcePath
-}).outputText;
-const { TimeTrial, formatTimeTrialTime } = await import(
-  `data:text/javascript;base64,${Buffer.from(transpiled).toString("base64")}`
-);
+async function loadModule(name) {
+  const sourcePath = path.resolve("src", name);
+  const source = await readFile(sourcePath, "utf8");
+  const transpiled = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+    fileName: sourcePath
+  }).outputText;
+  // A data URL has no parent directory for resolving bare package imports.
+  const code = transpiled.replace('from "three"', `from "${import.meta.resolve("three")}"`);
+  return import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
+}
+
+const { TimeTrial, formatTimeTrialTime } = await loadModule("timeTrial.ts");
+const { TRACK_LAYOUTS, RIPPLE_LOOP, resolveTrackLayout, createTrackCurve, getTrackWidthMeters, createTimeTrialSetupKey } =
+  await loadModule("trackLayouts.ts");
+
+const settings = {
+  arenaRadiusMeters: 200,
+  playerSpeed: { baseSpeedMetersPerSecond: 10, boostSpeedMetersPerSecond: 37 },
+  surfaceGrip: 1
+};
+assert.equal(resolveTrackLayout(null), RIPPLE_LOOP);
+assert.equal(resolveTrackLayout("unknown"), RIPPLE_LOOP);
+assert.equal(createTimeTrialSetupKey(settings, RIPPLE_LOOP, 92),
+  '["ripple-loop-v1",200,92,56.66666666666667,0.46,10,37,1]', "Preserve the original personal best key");
+const keys = new Set();
+for (const layout of TRACK_LAYOUTS) {
+  assert.equal(resolveTrackLayout(layout.id), layout);
+  keys.add(createTimeTrialSetupKey(settings, layout, 92));
+  for (const radius of [100, 200, 400]) {
+    const label = `${layout.name} at ${radius} m`;
+    const curve = createTrackCurve(layout, radius);
+    const halfWidth = getTrackWidthMeters(layout, radius) / 2;
+    const points = curve.getSpacedPoints(384);
+    assert.ok(points[0].distanceTo(points.at(-1)) < 1e-6, `${label} isn't closed`);
+    for (const [i, point] of points.entries()) {
+      const { x, z } = curve.getTangentAt(i / 384);
+      for (const side of [-1, 1]) {
+        const wall = point.clone();
+        wall.x -= side * z * halfWidth;
+        wall.z += side * x * halfWidth;
+        // At minimum radius the legacy outer edge extends past the field.
+        if (layout !== RIPPLE_LOOP) assert.ok(wall.length() <= radius, `${label} leaves the field at ${i}`);
+        // A closer section would swallow this wall, letting a pod cut the bend.
+        assert.ok(points.every((other) => wall.distanceToSquared(other) >= halfWidth ** 2 - 1e-6),
+          `${label} has overlapping track at sample ${i}`);
+      }
+    }
+  }
+}
+assert.equal(keys.size, TRACK_LAYOUTS.length, "Each layout needs an independent best");
 
 const circle = {
   samplePointAt(fraction) {
@@ -92,6 +134,9 @@ result.lapTimesSeconds.forEach((time, index) => close(time, 16, `lap ${index + 1
 assert.equal(result.isNewBest, true);
 close(result.bestSeconds, 48, "first best");
 assert.equal(result.storageStatus, "available");
+assert.equal(trial.readBest("circle").bestSeconds, 48);
+assert.equal(trial.readBest("another setup").bestSeconds, null);
+assert.deepEqual(trial.getSnapshot(), result, "Reading the track list changed the race");
 assert.equal(trial.getNextGate(), null);
 assert.deepEqual(events.map((event) => event.type).reduce((counts, type) => {
   counts[type] = (counts[type] ?? 0) + 1;
@@ -222,4 +267,4 @@ assert.equal(formatTimeTrialTime(59.9996), "1:00.000");
 assert.equal(formatTimeTrialTime(123.456), "2:03.456");
 assert.equal(formatTimeTrialTime(Number.NaN), "--:--.---");
 assert.equal(formatTimeTrialTime(1e308), "--:--.---");
-console.log("[ripple-field-lab:time-trial] rules, timing, order, pause and persistence passed");
+console.log(`[ripple-field-lab:time-trial] ${TRACK_LAYOUTS.length} layouts, rules, timing, order, pause and persistence passed`);

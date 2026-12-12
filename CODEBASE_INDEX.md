@@ -1,13 +1,12 @@
 # Codebase Index
 
-Code map last reviewed: 2026-07-26; gameplay/resumption routes reviewed: 2026-11-15.
+Code map last reviewed on 2026-07-26. Gameplay and resumption routes reviewed on 2026-12-11.
 
 Purpose: compact map for the standalone ripple-field visual lab.
 
-Time Trial gameplay was added on 2026-11-14. Its shared rules live in
-`src/timeTrial.ts`; `src/timeTrialPresentation.ts` owns the common HUD,
-setup-key policy, and WebGL gate. Both app loops integrate the rules, while
-WebGPU consumes the same neutral gate marker through its existing marker pass.
+Time Trial uses four layouts from `src/trackLayouts.ts`. Both app loops share
+the rules in `src/timeTrial.ts` and the HUD in `src/timeTrialPresentation.ts`.
+WebGPU consumes the neutral gate marker through its existing marker pass.
 
 ## Resume And Project Notes
 
@@ -46,9 +45,9 @@ WebGPU consumes the same neutral gate marker through its existing marker pass.
 - Standard validation: `npm.cmd run validate`
 - Browser WebGL lifecycle smoke: `npm.cmd run verify:render:webgl`
 - Deterministic WebGL/WebGPU controller contract: `npm.cmd run verify:gamepad`
-- Time Trial rules, gate crossing, timing, and persistence:
+- Time Trial geometry, gate crossing, timing, and persistence:
   `npm.cmd run verify:time-trial`
-- Time Trial browser lifecycle and real-controller-fixture course driving:
+- Time Trial browser lifecycle, picker and simulated gamepad driving on all tracks:
   `npm.cmd run verify:time-trial:browser`
 - Browser WebGPU capability smoke: `npm.cmd run verify:webgpu:capabilities`
 - Browser forced-WebGPU lifecycle smoke: `npm.cmd run verify:render:webgpu`
@@ -94,7 +93,10 @@ WebGPU consumes the same neutral gate marker through its existing marker pass.
 
 - Three-lap race state, forward checkpoint crossings, interpolated lap timing,
   and browser-local personal bests: `src/timeTrial.ts`.
-- Race HUD/results, retry buttons, setup-scoped record identity, and next-gate
+- Track definitions, curve, width limits and setup-scoped record identity
+  live in `src/trackLayouts.ts`. The picker, URL choice and shared map artwork
+  live in `src/trackPicker.ts`.
+- Race HUD/results, map markers, retry buttons and next-gate
   presentation: `src/timeTrialPresentation.ts`.
 - Rule tests: `scripts/verify-time-trial.mjs`; full gameplay driver:
   `scripts/verify-time-trial-browser.mjs`.
@@ -165,7 +167,7 @@ WebGPU consumes the same neutral gate marker through its existing marker pass.
   damping, fallback texture, quality-sized render targets, and `wake.*`
   diagnostics: `src/wakeField.ts`
 - Arena-only smooth glowing arena-edge gradient barrier: `src/arenaBarrier.ts`
-- Wide prototype race-track loop, non-crossing ribbon and wall-edge sampling,
+- Selected circuit, non-crossing ribbon and wall-edge sampling,
   ribbon collision, bright glowing edge walls, generated track mask texture,
   course Echo placement helpers, field-cell containment queries, and `track.*`
   diagnostics: `src/raceTrack.ts`
@@ -272,8 +274,8 @@ WebGPU consumes the same neutral gate marker through its existing marker pass.
    scripted Echo pickup, and wall sliding. It observes read-only `PlayerRig`
    telemetry and requests
    existing Echo/pulse effects instead of changing movement rules.
-7. `RaceTrack` keeps the first racing-course prototype alive: a wide closed
-   sweeping non-crossing loop scaled to the active arena radius,
+7. `RaceTrack` scales the selected non-crossing spline to the active arena
+   radius. Training and benchmark runs use Ripple Loop. Each layout shares
    slide-and-speed-bleed wall containment, bright glowing energy-wall meshes,
    a generated mask texture that the field shader samples for surface highlight
    and heavy outside-track dimming, and a field-cell containment query used by
@@ -349,9 +351,10 @@ WebGPU consumes the same neutral gate marker through its existing marker pass.
   and `src/main.ts`
 - Change the visible map-edge barrier color, height, or shimmer:
   `src/arenaBarrier.ts`
-- Change the first race-track shape, width, wall visuals, collision response,
+- Change track shape, width, wall visuals, collision response,
   generated mask, off-track dimming, or track-scoped Echo placement:
-  `src/raceTrack.ts`, `src/rippleField.ts`, and `src/main.ts`
+  `src/trackLayouts.ts`, `src/raceTrack.ts`, `src/rippleField.ts`, `src/main.ts`
+  and `src/render/webGpuApp.ts`
 - Change Training Run objectives, objective marker placement, scripted Echo
   behavior, HUD progress chips, or training diagnostics:
   `src/trainingRun.ts`, `src/main.ts`, and `index.html`
@@ -405,10 +408,10 @@ WebGPU consumes the same neutral gate marker through its existing marker pass.
 
 - The field is a visual lab, not voxel terrain. Do not add save data or chunk
   loading here unless the project deliberately changes shape.
-- `RaceTrack` is the first hardcoded racing prototype, not a track editor. Keep
-  shape, mask, wall geometry, and containment together until the gameplay loop
-  proves it needs authoring tools. The field shader samples a mask texture for
-  course highlight; do not rebuild the hex field merely to change track visuals.
+- Author layouts as normalized control points. Build the mask, walls,
+  containment and map from the same spline. Include layout identity in any
+  course cache keys. The field shader samples a mask for course highlights.
+  Avoid rebuilding the hex field for purely visual changes.
   Wall contact should preserve tangential velocity and bleed only outward
   pressure so the slide-heavy handling survives track edges.
 - `RaceTrack` remains a CPU gameplay owner. Raw-WebGPU modules must consume its
